@@ -1,5 +1,7 @@
 # ACS Admin സജ്ജമാക്കാം
 
+[Quick Upload-ന് Google login ഒഴിവാക്കാൻ ഈ മലയാളം നിർദേശങ്ങൾ ഉപയോഗിക്കുക](apps-script/SETUP-ML.md). ആ രീതി ഉപയോഗിക്കുമ്പോൾ താഴെയുള്ള Connect Google, Start sync ഘട്ടങ്ങൾ ഒഴിവാക്കാം.
+
 ## 1. Vercel-ൽ വേറെ project
 
 1. [Vercel New Project](https://vercel.com/new) തുറന്ന് `champspprt/Champ_admin` import ചെയ്യുക. നിലവിലുള്ള shop project അതേപടി വയ്ക്കുക.

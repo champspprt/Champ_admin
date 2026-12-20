@@ -1,5 +1,7 @@
 # ACS Admin
 
+**Quick Upload without a Google login on each phone** · [Malayalam setup](apps-script/SETUP-ML.md) · [Apps Script source](apps-script/Code.gs). Only the owner authorizes the script once. Catalog Import keeps its separate Google consent.
+
 Standalone Next.js admin extracted from champspprt/acs at 3da76c3. Deploy it as a separate Vercel project. Its pages call the admin API on the same origin. They use the existing ACS Supabase project for authentication, inventory, images, slides and waitlist data. The customer website reads that same data. No database copy, migrations, cron jobs or storefront API are required.
 
 ## Set up

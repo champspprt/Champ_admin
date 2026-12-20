@@ -1,8 +1,18 @@
 # ACS Quick upload
 
+**Quick Upload without a Google login on each phone** · [Malayalam setup](apps-script/SETUP-ML.md) · [Apps Script source](apps-script/Code.gs). Only the owner authorizes the script once. Catalog Import keeps its separate Google consent.
+
 Open **Admin → Quick upload** at `/admin/quick-upload`. This captures inventory for review. It does not create a shop listing, change a live product or publish an image. Use the existing Products editor to publish.
 
-## One-time setup
+## Automatic uploads via Apps Script
+
+From the private upload spreadsheet inside ACS Product Uploads, open Extensions → Apps Script. Add Code.gs, enable Drive API v3 under Services and run setup as owner. The ACS Uploads tab must already have its five headers. Keep the sheet and folder private. Editors of a bound spreadsheet can edit the script and access its properties.
+
+Deploy the web app as Me with access Anyone so the server can call it without interactive login. The web endpoint checks a signed request before accessing Drive. Keep the generated ACS_SCRIPT_SECRET in Script Properties and copy it into the server environment along with ACS_SCRIPT_URL (the /exec URL). Redeploy. Never expose these variables to client bundles. Use isolated destinations for previews. To return to browser OAuth, remove both variables and redeploy.
+
+When configured, the app checks the destination before processing queued files. Product photos and voice go through the signed-in admin route in 3 MiB parts. The script reserves Drive file IDs, checks files and appends the five cells under a lock. Retries keep existing links and reviewed statuses. Pending items from another destination stop for review. Keep the tab open while uploading. Google quotas, owner permissions, storage space and Vercel function limits still apply.
+
+## Alternative setup with browser Google login
 
 1. Deploy the standalone admin to its own HTTPS origin with the existing Supabase settings and the admin email in [README](README.md). Confirm that the correct Supabase admin can log in. Leave the original store running.
 2. In [Google Cloud](https://console.cloud.google.com/) create or select a project. Enable the [Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) and [Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com). Standard quota is sufficient for ordinary use. Drive storage is charged to the Google account you select.

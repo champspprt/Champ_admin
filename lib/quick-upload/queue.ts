@@ -5,6 +5,7 @@ export type Job = {
   created: number
   photos: File[]
   voice?: File
+  privateUpload?: boolean
   target?: Destination
   ids?: string[]
   saved?: Receipt

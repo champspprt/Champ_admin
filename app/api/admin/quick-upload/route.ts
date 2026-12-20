@@ -4,7 +4,8 @@ import { isAdminAuthenticated } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { open, seal } from '@/lib/quick-upload/session'
 import { chunkSize } from '@/lib/quick-upload/relay'
-import { beginBatch, finishBatch, formats, reserveIds } from '@/lib/quick-upload/google'
+import { beginBatch, finishBatch, reserveIds } from '@/lib/quick-upload/google'
+import { file, product } from '@/lib/quick-upload/validation'
 import { ownerStore, SetupError, uploadOwner } from '@/lib/quick-upload/owner'
 
 export const maxDuration = 60
@@ -12,33 +13,15 @@ const reply = (data: object, status = 200) =>
   NextResponse.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } })
 const fail = (error: string, status = 400) => reply({ error }, status)
 const id = z.string().regex(/^[\w-]{1,200}$/)
-const file = z.object({
-  size: z
-    .number()
-    .int()
-    .min(1)
-    .max(30 * 1024 * 1024),
-  type: z.string().refine((value) => Object.hasOwn(formats, value)),
-})
 const input = z.union([
   z.object({ action: z.literal('status') }),
   z.object({ action: z.literal('connect'), code: z.string().min(1).max(4096) }),
   z.object({ action: z.literal('disconnect') }),
-  z.object({
+  product.extend({
     action: z.enum(['reserve', 'begin', 'finish']),
     ids: z.array(id).min(2).max(14).optional(),
-    code: z.string().regex(/^ACS-[A-Z0-9]{1,16}-[A-F0-9]{6}$/),
     root: id,
     sheet: id,
-    files: z
-      .array(file)
-      .min(1)
-      .max(13)
-      .refine((files) =>
-        files.every((f, i) =>
-          f.type.startsWith('image/') ? i < 12 : i > 0 && i === files.length - 1,
-        ),
-      ),
   }),
 ])
 const driveUrl = z.string().refine((value) => {

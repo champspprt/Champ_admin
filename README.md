@@ -18,7 +18,7 @@ The original inventory editor includes camera capture, multiple photos and cover
 
 [മലയാളത്തിൽ setup നിർദേശങ്ങൾ](SETUP-ML.md)
 
-For one Google connection across phones, see [owner setup](QUICK-UPLOAD.md#one-owner-connection-for-every-admin). Setting `ACS_UPLOAD_OWNER_EMAIL` enables this mode for Quick Upload only.
+Quick Upload supports [private Supabase uploads without Google](QUICK-UPLOAD.md#upload-without-google) with the server service key. For one Google connection across phones, see [owner setup](QUICK-UPLOAD.md#one-owner-connection-for-every-admin). Setting `ACS_UPLOAD_OWNER_EMAIL` enables this mode for Quick Upload only.
 
 ## Catalog import
 

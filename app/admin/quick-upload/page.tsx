@@ -17,11 +17,7 @@ export default async function QuickUploadPage() {
       owner={user.id}
       shared={shared}
       canManage={canManage}
-      remember={!shared && !!process.env.GOOGLE_CLIENT_SECRET}
-      fixedFolder={process.env.ACS_UPLOAD_FOLDER_ID?.trim() || ''}
-      fixedSheet={process.env.ACS_UPLOAD_SHEET_ID?.trim() || ''}
-      clientId={shared && !canManage ? '' : process.env.GOOGLE_CLIENT_ID || ''}
-      pickerKey={shared ? '' : process.env.GOOGLE_PICKER_KEY || ''}
+      privateReady={!!process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()}
     />
   )
 }

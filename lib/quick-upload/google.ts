@@ -18,6 +18,15 @@ interface Picker {
 type Google = {
   accounts: {
     oauth2: {
+      initCodeClient(options: {
+        client_id: string
+        scope: string
+        ux_mode: string
+        select_account: boolean
+        include_granted_scopes: boolean
+        callback: (result: { code?: string }) => void
+        error_callback: () => void
+      }): { requestCode(): void }
       initTokenClient(options: {
         client_id: string
         include_granted_scopes: boolean
@@ -34,11 +43,14 @@ const google = () => (window as unknown as { google: Google }).google
 export function authorize(clientId: string, readCatalog = false) {
   return new Promise<string>((resolve, reject) => {
     const fail = () => reject(new Error('Connect Google again and allow access to selected files.'))
-    if (!google()?.accounts) return reject(new Error('Google sign-in is loading. Try again shortly.'))
+    if (!google()?.accounts)
+      return reject(new Error('Google sign-in is loading. Try again shortly.'))
     const client = google().accounts.oauth2.initTokenClient({
       client_id: clientId,
       include_granted_scopes: false,
-      scope: readCatalog ? 'https://www.googleapis.com/auth/drive.readonly' : 'https://www.googleapis.com/auth/drive.file',
+      scope: readCatalog
+        ? 'https://www.googleapis.com/auth/drive.readonly'
+        : 'https://www.googleapis.com/auth/drive.file',
       callback: (r) => (r.access_token ? resolve(r.access_token) : fail()),
       error_callback: fail,
     })
@@ -168,12 +180,12 @@ export function restoreDestination(owner: string, account: string, jobs: Job[], 
   const saved = storage.getItem(destinationKey(owner, account))
   if (saved) {
     const parsed: Destination = JSON.parse(saved)
-    if (parsed.account.toLowerCase() !== account.toLowerCase() ||
-        !parsed.sheet || !parsed.root) throw new Error('Invalid saved destination.')
+    if (parsed.account.toLowerCase() !== account.toLowerCase() || !parsed.sheet || !parsed.root)
+      throw new Error('Invalid saved destination.')
     return parsed
   }
-  const matches = jobs.filter(j => j.target?.account.toLowerCase() === account.toLowerCase())
-  return matches.find(j => !j.saved)?.target ?? matches.at(-1)?.target
+  const matches = jobs.filter((j) => j.target?.account.toLowerCase() === account.toLowerCase())
+  return matches.find((j) => !j.saved)?.target ?? matches.at(-1)?.target
 }
 
 async function defaultFile(token: string, folder: boolean, allowCreate: boolean, root?: string) {
@@ -192,9 +204,10 @@ async function defaultFile(token: string, folder: boolean, allowCreate: boolean,
   if (result.incompleteSearch || result.nextPageToken || result.files.length > 1)
     throw new Error('Multiple destinations found. Choose one via Google Picker.')
   if (result.files[0]) return result.files[0].id
-  if (!allowCreate) throw new MissingDestination(
-    name + ' was not found. Check the Google account and access before creating anything.',
-  )
+  if (!allowCreate)
+    throw new MissingDestination(
+      name + ' was not found. Check the Google account and access before creating anything.',
+    )
   return (
     await json<Meta>(token, drive + '/files?fields=id', {
       name,
@@ -213,7 +226,13 @@ async function values(token: string, sheet: string, range: string, tab = uploads
   return (await json<{ values?: string[][] }>(token, valuesUrl(sheet, range, tab))).values || []
 }
 
-export async function prepare(token: string, account: string, folderId?: string, sheetId?: string, allowCreate = false) {
+export async function prepare(
+  token: string,
+  account: string,
+  folderId?: string,
+  sheetId?: string,
+  allowCreate = false,
+) {
   const root = folderId || (await defaultFile(token, true, allowCreate))
   await privateFile(token, root, folderMime)
   const sheet = sheetId || (await defaultFile(token, false, allowCreate, root))
@@ -302,7 +321,10 @@ const extensions: Record<string, string> = {
 const mime = (f: File) => f.type.split(';')[0].toLowerCase()
 export function validFile(f: File, kind: 'image' | 'audio') {
   return (
-    mime(f).startsWith(kind + '/') && !!extensions[mime(f)] && f.size > 0 && f.size <= 30 * 1024 * 1024
+    mime(f).startsWith(kind + '/') &&
+    !!extensions[mime(f)] &&
+    f.size > 0 &&
+    f.size <= 30 * 1024 * 1024
   )
 }
 
@@ -358,7 +380,9 @@ export async function syncJob(
   const { root, sheet } = target
   if (
     job.target &&
-    (job.target.account !== target.account || job.target.root !== root || job.target.sheet !== sheet)
+    (job.target.account !== target.account ||
+      job.target.root !== root ||
+      job.target.sheet !== sheet)
   ) {
     throw new Error('Reconnect the original Drive account, folder and spreadsheet for this item.')
   }
@@ -390,7 +414,8 @@ export async function syncJob(
   const header = (await values(token, sheet, 'A1:E1'))[0]
   if (uploads.columns.some((name, i) => header?.[i] !== name))
     throw new Error('Check the ACS Uploads headers before retrying.')
-  const find = async () => (await values(token, sheet, 'A:A')).findIndex((r) => r[0] === job.code) + 1
+  const find = async () =>
+    (await values(token, sheet, 'A:A')).findIndex((r) => r[0] === job.code) + 1
   let position = await find()
   if (!position) {
     await json(
@@ -404,4 +429,40 @@ export async function syncJob(
   if ([0, 1, 2, 3].some((i) => (actual?.[i] || '') !== row[i]))
     throw new Error('Check the existing Sheet row for ' + job.code + '.')
   return { main, extras, audio, folder }
+}
+
+export async function googleSession(
+  action: 'connect' | 'resume' | 'disconnect',
+  code?: string,
+): Promise<string | null> {
+  const response = await fetch('/api/admin/google-session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-ACS-Upload': '1' },
+    body: JSON.stringify({ action, code }),
+    cache: 'no-store',
+  })
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error || 'Could not connect Google.')
+  return result.token
+}
+
+export async function rememberGoogle(clientId: string) {
+  const code = await new Promise<string>((resolve, reject) => {
+    const fail = () => reject(Error('Allow the Google connection to remember this browser.'))
+    if (!google()?.accounts) return reject(Error('Google sign-in is loading. Try again shortly.'))
+    google()
+      .accounts.oauth2.initCodeClient({
+        client_id: clientId,
+        scope: 'https://www.googleapis.com/auth/drive.file',
+        ux_mode: 'popup',
+        select_account: true,
+        include_granted_scopes: false,
+        callback: (result) => (result.code ? resolve(result.code) : fail()),
+        error_callback: fail,
+      })
+      .requestCode()
+  })
+  const token = await googleSession('connect', code)
+  if (!token) throw Error('Connect Google again.')
+  return token
 }

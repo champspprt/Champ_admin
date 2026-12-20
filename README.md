@@ -18,6 +18,8 @@ The original inventory editor includes camera capture, multiple photos and cover
 
 [മലയാളത്തിൽ setup നിർദേശങ്ങൾ](SETUP-ML.md)
 
+For one Google connection across phones, see [owner setup](QUICK-UPLOAD.md#one-owner-connection-for-every-admin). Setting `ACS_UPLOAD_OWNER_EMAIL` enables this mode for Quick Upload only.
+
 ## Catalog import
 
 Open /admin/catalog after signing in. Keep the existing Supabase settings and GOOGLE_CLIENT_ID. In Google Auth Platform → Data Access add the restricted scope https://www.googleapis.com/auth/drive.readonly alongside drive.file. Enable Drive and Sheets APIs, add the exact admin origin to the web OAuth client and add the operator as a test user in Testing. Public use of restricted scopes may require verification. Use a dedicated Google account with access only to the necessary catalog and images. This scope can read all Drive files available to that account.

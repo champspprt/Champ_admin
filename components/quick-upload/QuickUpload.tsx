@@ -15,6 +15,7 @@ import {
 import { toast } from 'sonner'
 import Capture from './Capture'
 import {
+  googleCode,
   googleSession,
   rememberGoogle,
   destinationKey,
@@ -27,10 +28,18 @@ import {
   prepare,
   syncJob,
 } from '@/lib/quick-upload/google'
+import {
+  OwnerUnavailable,
+  ownerDestination,
+  relaySync,
+  disconnectOwner,
+} from '@/lib/quick-upload/relay'
 import { geminiPrompt } from '@/lib/quick-upload/handoff'
 import { openQueue, persist, queued, type Destination, type Job } from '@/lib/quick-upload/queue'
 
 type Props = {
+  shared: boolean
+  canManage: boolean
   remember: boolean
   fixedFolder: string
   fixedSheet: string
@@ -44,6 +53,8 @@ const link = 'inline-flex items-center gap-1.5 font-semibold underline underline
 const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 
 export default function QuickUpload({
+  shared,
+  canManage,
   remember,
   fixedFolder,
   fixedSheet,
@@ -102,6 +113,24 @@ export default function QuickUpload({
     }
   }, [owner])
 
+  const [check, setCheck] = useState(0)
+  useEffect(() => {
+    if (!shared || !db || !online || target) return
+    let current = true
+    ownerDestination()
+      .then((destination) => {
+        if (!current) return
+        setProblem('')
+        setSession({ token: '', account: destination.account, target: destination })
+      })
+      .catch((error) => {
+        if (current) setProblem(explain(error))
+      })
+    return () => {
+      current = false
+    }
+  }, [shared, db, online, target, check])
+
   const [restoring, setRestoring] = useState(remember)
   const restoreOnce = useRef(false)
   useEffect(() => {
@@ -114,7 +143,9 @@ export default function QuickUpload({
         const account = await identity(token)
         if (pinned && (!fixedFolder || !fixedSheet))
           throw Error('Check both Quick Upload destination settings.')
-        const saved = pinned ? undefined : restoreDestination(owner, account, await queued(store), localStorage)
+        const saved = pinned
+          ? undefined
+          : restoreDestination(owner, account, await queued(store), localStorage)
         const root = fixedFolder || saved?.root || ''
         const file = fixedSheet || saved?.sheet || ''
         setFolder(root)
@@ -137,6 +168,32 @@ export default function QuickUpload({
     }
     void resume(db)
   }, [remember, clientId, db, online, owner, pinned, fixedFolder, fixedSheet])
+
+  async function manageConnection() {
+    if (!canManage) return
+    if (
+      target &&
+      !confirm(
+        'Disconnect Google for all admins on this site? Queued items will stay on their devices.',
+      )
+    )
+      return
+    setBusy(true)
+    try {
+      if (target) {
+        await disconnectOwner()
+        setSession(undefined)
+      } else {
+        const destination = await ownerDestination(await googleCode(clientId))
+        setSession({ token: '', account: destination.account, target: destination })
+      }
+      setProblem('')
+    } catch (error) {
+      setProblem(explain(error))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function disconnect() {
     setBusy(true)
@@ -229,11 +286,12 @@ export default function QuickUpload({
           return
         }
         item = latest
+        const checkpoint = async (partial: Job) => {
+          item = partial
+          await upsert(db, partial)
+        }
         const upload = (token: string) =>
-          syncJob(token, target, item, async (partial) => {
-            item = partial
-            await upsert(db, partial)
-          })
+          shared ? relaySync(target, item, checkpoint) : syncJob(token, target, item, checkpoint)
         const saved = await upload(session.token).catch(async (error) => {
           if (!remember || !(error instanceof GoogleError) || error.status !== 401) throw error
           const token = await googleSession('resume')
@@ -245,6 +303,10 @@ export default function QuickUpload({
       } catch (e) {
         if (e instanceof GoogleError && e.status === 401) setSession(undefined)
         const message = explain(e)
+        if (shared && e instanceof OwnerUnavailable) {
+          setSession(undefined)
+          setProblem(message)
+        }
         const failed = { ...item, error: message }
         if (navigator.onLine) await upsert(db, failed)
         else setOnline(false)
@@ -260,7 +322,7 @@ export default function QuickUpload({
         running.current = false
         setActive('')
       })
-  }, [jobs, db, active, session, target, online, owner, upsert, remember])
+  }, [jobs, db, active, session, target, online, owner, upsert, remember, shared])
 
   async function remove(item: Job) {
     if (
@@ -293,7 +355,7 @@ export default function QuickUpload({
 
   return (
     <div className="mx-auto max-w-[1060px]">
-      {clientId && (
+      {clientId && (!shared || (!target && problem)) && (
         <Script
           src="https://accounts.google.com/gsi/client"
           onError={() => setProblem('Google sign-in could not load. Check your connection.')}
@@ -324,7 +386,9 @@ export default function QuickUpload({
           <p className="text-xs text-foreground/65 mt-3 leading-5">
             {target
               ? 'Keep this page open while uploading.'
-              : 'Next saves on this device. Connect Google below to upload.'}{' '}
+              : shared
+                ? 'Next saves on this device until sync is ready.'
+                : 'Next saves on this device. Connect Google below to upload.'}{' '}
             Nothing is published to the shop.
           </p>
         </div>
@@ -334,7 +398,80 @@ export default function QuickUpload({
               <Cloud size={19} />
               <h3 className="font-bold text-base">Drive &amp; Sheets</h3>
             </div>
-            {!clientId ? (
+            {shared ? (
+              <>
+                {target ? (
+                  <>
+                    <p>
+                      Automatic sync is on. Next product saves photos and voice to Drive and adds
+                      one row to ACS Uploads.
+                    </p>
+                    <div className="flex gap-4">
+                      <a
+                        className={link}
+                        target="_blank"
+                        rel="noreferrer"
+                        href={'https://drive.google.com/drive/folders/' + target.root}
+                      >
+                        <FolderOpen size={15} />
+                        Folder
+                      </a>
+                      <a
+                        className={link}
+                        target="_blank"
+                        rel="noreferrer"
+                        href={'https://docs.google.com/spreadsheets/d/' + target.sheet + '/edit'}
+                      >
+                        <FileSpreadsheet size={15} />
+                        Spreadsheet
+                      </a>
+                    </div>
+                  </>
+                ) : !online ? (
+                  <p>Offline · Uploads will resume when you reconnect.</p>
+                ) : problem ? (
+                  <button
+                    className={link}
+                    disabled={!db}
+                    onClick={() => {
+                      setProblem('')
+                      setCheck((n) => n + 1)
+                    }}
+                  >
+                    Retry connection
+                  </button>
+                ) : (
+                  <p role="status">Checking the upload folder and spreadsheet…</p>
+                )}
+                {canManage &&
+                  (target || problem) &&
+                  (target ? (
+                    <button
+                      className={link}
+                      disabled={busy || !!active || !online}
+                      onClick={manageConnection}
+                    >
+                      Disconnect for all admins
+                    </button>
+                  ) : !clientId ? (
+                    <p>Set GOOGLE_CLIENT_ID on this deployment.</p>
+                  ) : (
+                    <>
+                      <p>
+                        Connect the account that owns the upload folder and spreadsheet. All
+                        signed-in admins on this site can then upload to them.
+                      </p>
+                      <button
+                        className="quick-control bg-foreground text-background w-full"
+                        disabled={busy || !db || !online}
+                        onClick={manageConnection}
+                      >
+                        {busy ? 'Connecting…' : 'Connect Google for all admins'}
+                      </button>
+                    </>
+                  ))}
+              </>
+            ) : !clientId ? (
               <p>Google setup is pending. Add GOOGLE_CLIENT_ID to the admin deployment to sync.</p>
             ) : restoring ? (
               <p>

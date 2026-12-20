@@ -25,6 +25,7 @@ export async function POST(req: NextRequest) {
     return res
   }
   if (action === 'disconnect') return clear()
+  if (process.env.ACS_UPLOAD_OWNER_EMAIL?.trim()) return reply({ error: 'Use owner uploads.' }, 403)
   const client_id = process.env.GOOGLE_CLIENT_ID
   const client_secret = process.env.GOOGLE_CLIENT_SECRET
   if (!client_id || !client_secret) return reply({ error: 'Configure the Google web client.' }, 503)

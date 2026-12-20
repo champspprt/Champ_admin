@@ -2,7 +2,17 @@
 
 Open **Admin → Quick upload** at `/admin/quick-upload`. This captures inventory for review. It does not create a shop listing, change a live product or publish an image. Use the existing Products editor to publish.
 
-## One-time setup
+## One owner connection for every admin
+
+Use the same HTTPS origin on every device. In the admin server environment set `ACS_UPLOAD_OWNER_EMAIL` to one allowlisted **admin login**. Only that admin can connect or disconnect the site's Google account. Also set `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Use a trusted admin deployment and keep secrets off the client. Review the other admin routes before enabling the service key since they also use it. Keep previews isolated.
+
+Use the existing Drive and Sheets APIs, web client, authorized JavaScript origin and `drive.file` consent described below. Pin the existing private folder and upload spreadsheet using both IDs below. Without IDs, connection looks for the unique app-created pair. It never creates replacement files or initializes tabs in this mode. The app needs existing access to both files. If necessary grant access via Picker in browser mode first. Check the five ACS Uploads headers. Never use the separate catalog spreadsheet here.
+
+Redeploy and use **Quick upload → Connect Google for all admins** as the designated admin. Select the Google account that owns both files. The server saves the refresh token and destination encrypted in a private Supabase Storage bucket named `acs-private-google` created on first connection. Keep bucket access restricted to the service role. No SQL migration or Apps Script is required. The connection is tied to the deployment origin, admin email, OAuth client and secret. Only connect on trusted production or isolated test origins. Google Testing may expire access after seven days. If Google refuses offline access, review existing grants before revoking the app in Google Account and reconnecting. Revocation can affect other uses of the same app.
+
+After **Automatic sync is on**, signed-in admins can queue photos and voice. The server relays 3 MiB parts to Drive with short-lived upload tickets. Operators receive links and the destination email, without Google tokens or new access to browse private Drive files. Google still checks access when opening links. Product IDs and reserved Drive IDs are reused on retry. A changed destination blocks mismatched pending items. Return to the same browser and retry after a failure. Logging out leaves the shared connection active. Use **Disconnect for all admins** to remove the stored grant before retiring a site or changing the owner. Disconnecting does not revoke Google permissions. Catalog Import uses separate consent.
+
+## Browser setup when ACS_UPLOAD_OWNER_EMAIL is unset
 
 1. Deploy the standalone admin to its own HTTPS origin with the existing Supabase settings and the admin email in [README](README.md). Confirm that the correct Supabase admin can log in. Leave the original store running.
 2. In [Google Cloud](https://console.cloud.google.com/) create or select a project. Enable the [Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) and [Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com). Standard quota is sufficient for ordinary use. Drive storage is charged to the Google account you select.

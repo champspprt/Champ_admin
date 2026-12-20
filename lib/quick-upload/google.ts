@@ -20,6 +20,7 @@ type Google = {
     oauth2: {
       initTokenClient(options: {
         client_id: string
+        include_granted_scopes: boolean
         scope: string
         callback: (result: OAuthResult) => void
         error_callback: () => void
@@ -30,13 +31,14 @@ type Google = {
 }
 const google = () => (window as unknown as { google: Google }).google
 
-export function authorize(clientId: string) {
+export function authorize(clientId: string, readCatalog = false) {
   return new Promise<string>((resolve, reject) => {
     const fail = () => reject(new Error('Connect Google again and allow access to selected files.'))
     if (!google()?.accounts) return reject(new Error('Google sign-in is loading. Try again shortly.'))
     const client = google().accounts.oauth2.initTokenClient({
       client_id: clientId,
-      scope: 'https://www.googleapis.com/auth/drive.file',
+      include_granted_scopes: false,
+      scope: readCatalog ? 'https://www.googleapis.com/auth/drive.readonly' : 'https://www.googleapis.com/auth/drive.file',
       callback: (r) => (r.access_token ? resolve(r.access_token) : fail()),
       error_callback: fail,
     })

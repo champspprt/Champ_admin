@@ -17,3 +17,13 @@ Import this repository into a new project with the Next.js preset, repository ro
 The original inventory editor includes camera capture, multiple photos and cover selection. For the separate photo and voice intake page, see [Quick upload setup](QUICK-UPLOAD.md).
 
 [മലയാളത്തിൽ setup നിർദേശങ്ങൾ](SETUP-ML.md)
+
+## Catalog import
+
+Open /admin/catalog after signing in. Keep the existing Supabase settings and GOOGLE_CLIENT_ID. In Google Auth Platform → Data Access add the restricted scope https://www.googleapis.com/auth/drive.readonly alongside drive.file. Enable Drive and Sheets APIs, add the exact admin origin to the web OAuth client and add the operator as a test user in Testing. Public use of restricted scopes may require verification. Use a dedicated Google account with access only to the necessary catalog and images. This scope can read all Drive files available to that account.
+
+Paste the Sheets URL, connect, preview, select rows and save drafts. The Products tab must contain the headers in lib/catalog.ts within A–Z. Use plain Drive file URLs with extra links separated by newlines. The browser reads Drive directly with an in-memory access token and sends optimized images and row data to the signed-in admin API. No AI service, Picker, scheduled job, sheet writes or new migration is needed. Keep the tab open. Reconnect to refresh expired access.
+
+Check review messages before leaving the preview. Empty names use Product ID, empty or invalid prices use ₹999 and unknown conditions use Good. Unmatched brands and categories stay unassigned. Match by name and complete missing details in Products before publishing. Keep the catalog- slug unchanged for duplicate protection. Reimport skips existing rows even after editing. Missing photos are allowed. Broken links, inaccessible photos and invalid IDs require correction. Limit photos to JPEG/PNG/WebP, 30 MB each and 4 MB combined after optimization. Use a test Supabase project for initial checks. Storage URLs are public and the storefront may feature drafts in Dropping Soon.
+
+Run node --experimental-transform-types --test tests/*.mjs with Node 24.

@@ -14,17 +14,17 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import Capture from './Capture'
-import { authorize, GoogleError, identity, pick, prepare, syncJob } from '@/lib/quick-upload/google'
+import { destinationKey, restoreDestination, MissingDestination, authorize, GoogleError, identity, pick, prepare, syncJob } from '@/lib/quick-upload/google'
 import { geminiPrompt } from '@/lib/quick-upload/handoff'
 import { openQueue, persist, queued, type Destination, type Job } from '@/lib/quick-upload/queue'
 
-type Props = { owner: string; clientId: string; pickerKey: string }
+type Props = { fixedFolder: string; fixedSheet: string; owner: string; clientId: string; pickerKey: string }
 type Session = { token: string; account: string; target?: Destination }
 const explain = (e: unknown) => (e instanceof Error ? e.message : 'Please try again.')
 const link = 'inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 text-xs'
 const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 
-export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
+export default function QuickUpload({ fixedFolder, fixedSheet, owner, clientId, pickerKey }: Props) {
   const [db, setDb] = useState<IDBDatabase>()
   const [jobs, setJobs] = useState<Job[]>([])
   const [session, setSession] = useState<Session>()
@@ -34,6 +34,8 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
   const [online, setOnline] = useState(true)
   const [folder, setFolder] = useState('')
   const [sheet, setSheet] = useState('')
+  const [missing, setMissing] = useState(false)
+  const pinned = !!(fixedFolder || fixedSheet)
   const [prompt, setPrompt] = useState('')
   const running = useRef(false)
   const pending = jobs.filter((j) => !j.saved)
@@ -83,19 +85,26 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
     toast.success('Queued on this device · ' + code)
   }
 
-  async function setup(action: 'connect' | 'folder' | 'sheet' | 'start') {
+  async function setup(action: 'connect' | 'folder' | 'sheet' | 'start' | 'create') {
+    setMissing(false)
     setProblem('')
     setBusy(true)
     try {
       if (action === 'connect') {
         const token = await authorize(clientId)
         const account = await identity(token)
+        if (pinned && (!fixedFolder || !fixedSheet))
+          throw new Error('Set both ACS_UPLOAD_FOLDER_ID and ACS_UPLOAD_SHEET_ID.')
+        const saved = pinned ? undefined : restoreDestination(owner, account, jobs, localStorage)
+        setFolder(fixedFolder || saved?.root || '')
+        setSheet(fixedSheet || saved?.sheet || '')
         setSession({ token, account })
-        setFolder('')
-        setSheet('')
       } else if (session) {
-        if (action === 'start') {
-          const destination = await prepare(session.token, session.account, folder, sheet)
+        if (action === 'start' || action === 'create') {
+          const destination = await prepare(session.token, session.account, folder, sheet, action === 'create')
+          localStorage.setItem(destinationKey(owner, session.account), JSON.stringify(destination))
+          setFolder(destination.root)
+          setSheet(destination.sheet)
           setSession({ ...session, target: destination })
           setJobs((prev) => prev.map((j) => (j.saved ? j : { ...j, error: undefined })))
         } else {
@@ -105,6 +114,7 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
       }
     } catch (e) {
       if (e instanceof GoogleError && e.status === 401) setSession(undefined)
+      setMissing(e instanceof MissingDestination)
       setProblem(explain(e))
     } finally {
       setBusy(false)
@@ -231,7 +241,7 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
                 </p>
                 <button
                   className="quick-control bg-foreground text-background w-full"
-                  disabled={!online || busy}
+                  disabled={!online || !db || busy}
                   onClick={() => setup('connect')}
                 >
                   {busy ? 'Connecting…' : 'Connect Google'}
@@ -247,7 +257,18 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
                       status. ACS Details holds the reviewed product details. Missing tabs are created on
                       sync.
                     </p>
-                    {pickerKey && (
+                    {sheet && (
+                      <a className={link} target="_blank" rel="noreferrer"
+                        href={'https://docs.google.com/spreadsheets/d/' + sheet + '/edit'}>
+                        {pinned ? 'Fixed spreadsheet' : 'Saved spreadsheet'} · {sheet.slice(-8)}
+                      </a>
+                    )}
+                    {missing && !pinned && (
+                      <button className={link} disabled={busy || !online} onClick={() => {
+                        if (window.confirm('Create missing Quick Upload files in ' + session.account + '? Existing uploads will stay in their original sheet.')) void setup('create')
+                      }}>Create missing files and sync</button>
+                    )}
+                    {pickerKey && !pinned && (
                       <div className="flex gap-4 flex-wrap">
                         <button className={link} disabled={busy} onClick={() => setup('folder')}>
                           {folder ? 'Folder selected ✓' : 'Choose folder'}

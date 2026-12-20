@@ -158,7 +158,25 @@ async function privateFile(token: string, id: string, mime: string) {
   return m
 }
 
-async function defaultFile(token: string, folder: boolean, root?: string) {
+export class MissingDestination extends Error {}
+
+export function destinationKey(owner: string, account: string) {
+  return 'acs-quick-target:' + owner + ':' + account.trim().toLowerCase()
+}
+
+export function restoreDestination(owner: string, account: string, jobs: Job[], storage: Storage) {
+  const saved = storage.getItem(destinationKey(owner, account))
+  if (saved) {
+    const parsed: Destination = JSON.parse(saved)
+    if (parsed.account.toLowerCase() !== account.toLowerCase() ||
+        !parsed.sheet || !parsed.root) throw new Error('Invalid saved destination.')
+    return parsed
+  }
+  const matches = jobs.filter(j => j.target?.account.toLowerCase() === account.toLowerCase())
+  return matches.find(j => !j.saved)?.target ?? matches.at(-1)?.target
+}
+
+async function defaultFile(token: string, folder: boolean, allowCreate: boolean, root?: string) {
   const name = folder ? 'ACS Product Uploads' : 'ACS Product Database'
   const mimeType = folder ? folderMime : sheetMime
   const role = folder ? 'intake-root' : 'intake-sheet'
@@ -167,13 +185,16 @@ async function defaultFile(token: string, folder: boolean, root?: string) {
     role +
     "' }" +
     (root ? " and '" + root + "' in parents" : '')
-  const result = await json<{ files: Meta[] }>(
+  const result = await json<{ files: Meta[]; nextPageToken?: string; incompleteSearch?: boolean }>(
     token,
-    drive + '/files?fields=files(id)&q=' + encodeURIComponent(query),
+    drive + '/files?fields=nextPageToken,incompleteSearch,files(id)&q=' + encodeURIComponent(query),
   )
-  if (result.files.length > 1)
+  if (result.incompleteSearch || result.nextPageToken || result.files.length > 1)
     throw new Error('Multiple destinations found. Choose one via Google Picker.')
   if (result.files[0]) return result.files[0].id
+  if (!allowCreate) throw new MissingDestination(
+    name + ' was not found. Check the Google account and access before creating anything.',
+  )
   return (
     await json<Meta>(token, drive + '/files?fields=id', {
       name,
@@ -192,10 +213,10 @@ async function values(token: string, sheet: string, range: string, tab = uploads
   return (await json<{ values?: string[][] }>(token, valuesUrl(sheet, range, tab))).values || []
 }
 
-export async function prepare(token: string, account: string, folderId?: string, sheetId?: string) {
-  const root = folderId || (await defaultFile(token, true))
+export async function prepare(token: string, account: string, folderId?: string, sheetId?: string, allowCreate = false) {
+  const root = folderId || (await defaultFile(token, true, allowCreate))
   await privateFile(token, root, folderMime)
-  const sheet = sheetId || (await defaultFile(token, false, root))
+  const sheet = sheetId || (await defaultFile(token, false, allowCreate, root))
   await privateFile(token, sheet, sheetMime)
   const url = sheets + '/' + sheet
   const info = await json<{ sheets: { properties: { title: string; sheetId: number } }[] }>(

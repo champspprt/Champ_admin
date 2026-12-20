@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { syncJob, validFile, prepare } from '../lib/quick-upload/google.ts'
+import { syncJob, validFile, prepare, restoreDestination, destinationKey, MissingDestination } from '../lib/quick-upload/google.ts'
 import { geminiPrompt } from '../lib/quick-upload/handoff.ts'
 
 const account = 'admin@example.org'
@@ -105,4 +105,39 @@ test('incompatible details tab prevents partial setup and preserves existing dat
   const changes = mockSheets(t, {'ACS Details':['Unrelated data']})
   await assert.rejects(prepare('test', account, 'root', 'sheet'), /ACS Details/)
   assert.deepEqual(changes, [])
+})
+
+test('reconnect remembers both IDs and isolates admin and Google accounts', () => {
+  const key = destinationKey('admin', account)
+  const store = { getItem: k => k === key ? JSON.stringify(destination) : null }
+  assert.deepEqual(restoreDestination('admin', account, [], store), destination)
+  assert.equal(restoreDestination('other', account, [], store), undefined)
+  assert.equal(restoreDestination('admin', 'different@example.org', [], store), undefined)
+})
+
+test('legacy queue recovers a pending destination before a newer receipt', () => {
+  const jobs = [{target: destination}, {target: {...destination, sheet: 'other'}, saved: {}}]
+  const store = { getItem: () => null }
+  assert.deepEqual(restoreDestination('admin', account, jobs, store), destination)
+  assert.equal(restoreDestination('admin', account, jobs.slice(1), store).sheet, 'other')
+})
+
+test('a missing folder or sheet never triggers automatic creation', async t => {
+  t.mock.method(globalThis, 'fetch', (raw, options) => {
+    assert.equal(options.method, undefined)
+    if (raw.includes('/files/root?')) return Response.json({ownedByMe:true, mimeType:'application/vnd.google-apps.folder'})
+    return Response.json({files:[]})
+  })
+  await assert.rejects(prepare('test', account), MissingDestination)
+  await assert.rejects(prepare('test', account, 'root'), MissingDestination)
+})
+
+test('lost access to a saved sheet does not search for or create a replacement', async t => {
+  t.mock.method(globalThis, 'fetch', (raw, options) => {
+    assert.equal(options.method, undefined)
+    if (raw.includes('/files/root?')) return Response.json({ownedByMe:true, mimeType:'application/vnd.google-apps.folder'})
+    assert.ok(raw.includes('/files/sheet?'))
+    return Response.json({}, {status:404})
+  })
+  await assert.rejects(prepare('test', account, 'root', 'sheet'), {status:404})
 })

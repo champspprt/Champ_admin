@@ -1,0 +1,28 @@
+# ACS Quick upload
+
+Open **Admin → Quick upload** at `/admin/quick-upload`. This captures inventory for review. It does not create a shop listing, change a live product or publish an image. Use the existing Products editor to publish.
+
+## One-time setup
+
+1. Deploy the standalone admin to its own HTTPS origin with the existing Supabase settings and the admin email in [README](README.md). Confirm that the correct Supabase admin can log in. Leave the original store running.
+2. In [Google Cloud](https://console.cloud.google.com/) create or select a project. Enable the [Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) and [Sheets API](https://console.cloud.google.com/apis/library/sheets.googleapis.com). Standard quota is sufficient for ordinary use. Drive storage is charged to the Google account you select.
+3. In Google Auth Platform set up Branding, support email and Audience. For a personal Gmail account choose External. In Testing, add the Google account that owns the product files as a test user. In Data Access select `https://www.googleapis.com/auth/drive.file`. This grants access to app-created files and files you explicitly select.
+4. In Clients create a **Web application** OAuth client. In **Authorized JavaScript origins**, add the exact admin origin, such as `https://admin.example.com`, without a path or trailing slash. Add `http://localhost:3000` separately if developing locally. This browser popup flow needs no redirect URI or client secret.
+5. Put the OAuth **Client ID** in the new Vercel project's `GOOGLE_CLIENT_ID`. Keep it separate from the Supabase admin credentials. The OAuth client ID is visible in the browser by design.
+6. Optional for an existing private Sheet or folder. In the same Cloud project enable **Google Picker API** and create a browser API key. Restrict HTTP referrers to the admin site (for example `https://admin.example.com/*`) and API restrictions to Google Picker API. Set `GOOGLE_PICKER_KEY` on the new admin deployment. This browser key is visible to the client.
+7. No Gemini API key is required. Redeploy after changing environment settings. Never commit real configuration files or send passwords, tokens or keys through chat.
+
+## Connect your account
+
+- Sign into ACS Admin. Choose **Connect Google**, select your Pro account and check the email displayed. Your ACS login and Drive account can differ.
+- With Picker enabled, choose the private folder and spreadsheet if you want to use existing files. The selected Google account must own both, with sharing turned off. Re-select the same files on reconnection. A copied URL alone cannot grant access.
+- Otherwise **Start sync** finds or creates the private **ACS Product Uploads** folder and **ACS Product Database** spreadsheet for this app. It prepares the **ACS Uploads** tab. It leaves the other tabs alone. Incompatible headers stop the upload. Avoid changing headers or the Product ID column.
+- The access token stays in memory. Reconnect after leaving the page, reloading or token expiry. Disconnect ends the current app session. Remove access in your Google account if you want to revoke the grant.
+
+## Each product
+
+1. Use Camera or Gallery to add 1–12 images. The first image becomes main. Tap any other photo to make it the edit target. Remove accidental shots with ×.
+2. Record a short Malayalam, Manglish or English note. Include name, price in rupees, size, and any condition issues. Stop, listen, re-record, attach an existing audio file or skip audio. Recording stops at five minutes. Files are limited to 30 MB each.
+3. Tap **Next product**. The form clears after local storage confirms the write. Capture the next item while uploads run. Keep this page open until the pending count reaches zero. If interrupted, return to the same browser, admin account and origin, connect the same Google destination and start sync. Retry failed items. Browser data is local and may be evicted. Do not clear it before uploads finish or use private browsing. Removing a pending record discards local media. It does not delete any Drive files already created.
+4. Check the private product folder and spreadsheet. Each product has its own ID. Columns A–G contain Product ID, Edit Image, Extra Images (one link per line), Voice, Status, Folder and Created At. H–M contain Edited Image, Name, Price INR, Size, Condition and Notes. The capture path stores NEW. Gemini can mark the row REVIEWED after your confirmation. Blank optional cells are intentional.
+5. For regular uploads select **Copy Gemini prompt**, open Gemini using the same Google account and paste the prompt. If the Gemini app cannot access a private file, attach it from the product folder. Check all proposed edits and approve only if correct. Verify the actual row and edited file before listing. No schedule, background Gemini agent or automatic publishing is enabled.

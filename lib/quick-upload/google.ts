@@ -1,0 +1,354 @@
+import type { Job, Destination, Receipt } from './queue'
+
+type OAuthResult = { access_token?: string; error?: string }
+type TokenClient = { requestAccessToken(options: { prompt: string }): void }
+interface View {
+  setIncludeFolders(value: boolean): View
+  setSelectFolderEnabled(value: boolean): View
+  setMimeTypes(value: string): View
+}
+interface Picker {
+  setAppId(id: string): Picker
+  setDeveloperKey(key: string): Picker
+  setOAuthToken(token: string): Picker
+  addView(view: View): Picker
+  setCallback(cb: (event: { action: string; docs?: { id: string }[] }) => void): Picker
+  build(): { setVisible(show: boolean): void }
+}
+type Google = {
+  accounts: {
+    oauth2: {
+      initTokenClient(options: {
+        client_id: string
+        scope: string
+        callback: (result: OAuthResult) => void
+        error_callback: () => void
+      }): TokenClient
+    }
+  }
+  picker: { PickerBuilder: new () => Picker; DocsView: new () => View }
+}
+const google = () => (window as unknown as { google: Google }).google
+
+export function authorize(clientId: string) {
+  return new Promise<string>((resolve, reject) => {
+    const fail = () => reject(new Error('Connect Google again and allow access to selected files.'))
+    if (!google()?.accounts) return reject(new Error('Google sign-in is loading. Try again shortly.'))
+    const client = google().accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'https://www.googleapis.com/auth/drive.file',
+      callback: (r) => (r.access_token ? resolve(r.access_token) : fail()),
+      error_callback: fail,
+    })
+    client.requestAccessToken({ prompt: 'select_account' })
+  })
+}
+
+export function pick(token: string, clientId: string, key: string, folder: boolean) {
+  return new Promise<string>((resolve, reject) => {
+    const api = (window as Window & { gapi?: { load(name: string, cb: () => void): void } }).gapi
+    if (!api) return reject(new Error('Google Picker is still loading. Please try again.'))
+    api.load('picker', () => {
+      const { PickerBuilder, DocsView } = google().picker
+      const view = new DocsView()
+        .setIncludeFolders(true)
+        .setSelectFolderEnabled(folder)
+        .setMimeTypes(folder ? folderMime : sheetMime)
+      new PickerBuilder()
+        .setAppId(clientId.split('-')[0])
+        .setDeveloperKey(key)
+        .setOAuthToken(token)
+        .addView(view)
+        .setCallback((e) => {
+          if (e.action === 'picked') resolve(e.docs?.[0]?.id || '')
+          if (e.action === 'cancel') resolve('')
+        })
+        .build()
+        .setVisible(true)
+    })
+  })
+}
+
+const drive = 'https://www.googleapis.com/drive/v3'
+const sheets = 'https://sheets.googleapis.com/v4/spreadsheets'
+const folderMime = 'application/vnd.google-apps.folder'
+const sheetMime = 'application/vnd.google-apps.spreadsheet'
+const tab = 'ACS Uploads'
+const columns = [
+  'Product ID',
+  'Edit Image',
+  'Extra Images',
+  'Voice',
+  'Status',
+  'Folder',
+  'Created At',
+  'Edited Image',
+  'Name',
+  'Price INR',
+  'Size',
+  'Condition',
+  'Notes',
+]
+const fields = 'id,name,mimeType,shared,trashed,ownedByMe,size,parents'
+type Meta = {
+  id: string
+  name: string
+  mimeType: string
+  shared: boolean
+  trashed: boolean
+  ownedByMe: boolean
+  size?: string
+  parents?: string[]
+}
+export class GoogleError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message)
+  }
+}
+
+async function request(token: string, url: string, init: RequestInit = {}) {
+  const response = await fetch(url, {
+    ...init,
+    cache: 'no-store',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...init.headers,
+    },
+    signal: AbortSignal.timeout(120000),
+  })
+  if (!response.ok) {
+    const reason = await response.json().catch(() => null)
+    throw new GoogleError(
+      response.status === 401
+        ? 'Google session expired. Reconnect to continue.'
+        : reason?.error?.message || 'Google request failed (' + response.status + ').',
+      response.status,
+    )
+  }
+  return response
+}
+
+async function json<T>(token: string, url: string, data?: unknown, method = 'POST'): Promise<T> {
+  return (
+    await request(
+      token,
+      url,
+      data
+        ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+        : {},
+    )
+  ).json()
+}
+
+export async function identity(token: string) {
+  const { user } = await json<{ user: { emailAddress: string } }>(
+    token,
+    drive + '/about?fields=user(emailAddress)',
+  )
+  if (!user?.emailAddress) throw new Error('Could not verify this Google account.')
+  return user.emailAddress
+}
+
+async function privateFile(token: string, id: string, mime: string) {
+  if (!/^[\w-]+$/.test(id)) throw new Error('Invalid Google file ID.')
+  const m = await json<Meta>(token, drive + '/files/' + id + '?fields=' + fields)
+  if (m.trashed || !m.ownedByMe || m.shared || m.mimeType !== mime) {
+    throw new Error('Choose an unshared folder and spreadsheet owned by this Google account.')
+  }
+  return m
+}
+
+async function defaultFile(token: string, folder: boolean, root?: string) {
+  const name = folder ? 'ACS Product Uploads' : 'ACS Product Database'
+  const mimeType = folder ? folderMime : sheetMime
+  const role = folder ? 'intake-root' : 'intake-sheet'
+  const query =
+    "trashed=false and appProperties has { key='acsRole' and value='" +
+    role +
+    "' }" +
+    (root ? " and '" + root + "' in parents" : '')
+  const result = await json<{ files: Meta[] }>(
+    token,
+    drive + '/files?fields=files(id)&q=' + encodeURIComponent(query),
+  )
+  if (result.files.length > 1)
+    throw new Error('Multiple destinations found. Choose one via Google Picker.')
+  if (result.files[0]) return result.files[0].id
+  return (
+    await json<Meta>(token, drive + '/files?fields=id', {
+      name,
+      mimeType,
+      appProperties: { acsRole: role },
+      parents: root ? [root] : undefined,
+    })
+  ).id
+}
+
+function valuesUrl(sheet: string, range: string) {
+  return sheets + '/' + sheet + '/values/' + encodeURIComponent("'" + tab + "'!" + range)
+}
+
+async function values(token: string, sheet: string, range: string) {
+  return (await json<{ values?: string[][] }>(token, valuesUrl(sheet, range))).values || []
+}
+
+export async function prepare(token: string, account: string, folderId?: string, sheetId?: string) {
+  const root = folderId || (await defaultFile(token, true))
+  await privateFile(token, root, folderMime)
+  const sheet = sheetId || (await defaultFile(token, false, root))
+  await privateFile(token, sheet, sheetMime)
+  const url = sheets + '/' + sheet
+  const info = await json<{ sheets: { properties: { title: string } }[] }>(
+    token,
+    url + '?fields=sheets(properties(title))',
+  )
+  if (!info.sheets.some((s) => s.properties.title === tab)) {
+    await json(token, url + ':batchUpdate', {
+      requests: [{ addSheet: { properties: { title: tab, gridProperties: { frozenRowCount: 1 } } } }],
+    })
+  }
+  const header = (await values(token, sheet, 'A1:M1'))[0]
+  if (!header) {
+    if ((await values(token, sheet, 'A2:M')).length)
+      throw new Error('ACS Uploads already has data with no headers.')
+    await json(token, valuesUrl(sheet, 'A1:M1') + '?valueInputOption=RAW', { values: [columns] }, 'PUT')
+  } else if (columns.some((name, i) => header[i] !== name)) {
+    throw new Error('The ACS Uploads column names differ. No data was overwritten.')
+  }
+  return { account, root, sheet }
+}
+
+const extensions: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/avif': 'avif',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/aac': 'aac',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+}
+const mime = (f: File) => f.type.split(';')[0].toLowerCase()
+export function validFile(f: File, kind: 'image' | 'audio') {
+  return (
+    mime(f).startsWith(kind + '/') && !!extensions[mime(f)] && f.size > 0 && f.size <= 30 * 1024 * 1024
+  )
+}
+
+async function ensureFile(token: string, id: string, parent: string, name: string, file?: File) {
+  const mimeType = file ? mime(file) : folderMime
+  const metadata = { id, name, mimeType, parents: [parent] }
+  // Drive rejects a second create with an allocated ID, including retries after a lost response.
+  try {
+    if (!file) await json(token, drive + '/files', metadata)
+    else {
+      const start = await request(
+        token,
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Upload-Content-Type': mimeType,
+            'X-Upload-Content-Length': String(file.size),
+          },
+          body: JSON.stringify(metadata),
+        },
+      )
+      const location = start.headers.get('location')
+      if (!location || new URL(location).origin !== 'https://www.googleapis.com')
+        throw new Error('Invalid Drive upload session.')
+      await request(token, location, {
+        method: 'PUT',
+        headers: { 'Content-Type': mimeType },
+        body: file,
+      })
+    }
+  } catch (e) {
+    if (!(e instanceof GoogleError && e.status === 409)) throw e
+  }
+  const saved = await privateFile(token, id, mimeType)
+  if (
+    saved.name !== name ||
+    !saved.parents?.includes(parent) ||
+    (file && Number(saved.size) !== file.size)
+  ) {
+    throw new Error('Could not verify ' + name + ' in Drive.')
+  }
+  return 'https://drive.google.com/file/d/' + id + '/view'
+}
+
+export async function syncJob(
+  token: string,
+  target: Destination,
+  job: Job,
+  checkpoint: (job: Job) => Promise<void>,
+): Promise<Receipt> {
+  const { root, sheet } = target
+  if (
+    job.target &&
+    (job.target.account !== target.account || job.target.root !== root || job.target.sheet !== sheet)
+  ) {
+    throw new Error('Reconnect the original Drive account, folder and spreadsheet for this item.')
+  }
+  await privateFile(token, root, folderMime)
+  await privateFile(token, sheet, sheetMime)
+  const files = [...job.photos, ...(job.voice ? [job.voice] : [])]
+  const count = files.length + 1
+  if (!job.ids) {
+    const generated = await json<{ ids: string[] }>(
+      token,
+      drive + '/files/generateIds?space=drive&count=' + count,
+    )
+    if (generated.ids.length !== count) throw new Error('Google could not reserve upload IDs.')
+    job = { ...job, ids: generated.ids, target }
+    await checkpoint(job)
+  }
+  const [folderId, ...ids] = job.ids!
+  await ensureFile(token, folderId, root, job.code)
+  const links: string[] = []
+  for (const [i, file] of files.entries()) {
+    const stem =
+      i === 0 ? 'main' : i === job.photos.length ? 'voice' : 'extra-' + String(i).padStart(2, '0')
+    links.push(await ensureFile(token, ids[i], folderId, stem + '.' + extensions[mime(file)], file))
+  }
+  const audio = job.voice ? links.pop()! : ''
+  const [main, ...extras] = links
+  const folder = 'https://drive.google.com/drive/folders/' + folderId
+  const row = [
+    job.code,
+    main,
+    extras.join('\n'),
+    audio,
+    'NEW',
+    folder,
+    new Date(job.created).toISOString(),
+  ]
+  const header = (await values(token, sheet, 'A1:M1'))[0]
+  if (columns.some((name, i) => header?.[i] !== name))
+    throw new Error('Check the ACS Uploads headers before retrying.')
+  const find = async () => (await values(token, sheet, 'A:A')).findIndex((r) => r[0] === job.code) + 1
+  let position = await find()
+  if (!position) {
+    await json(
+      token,
+      valuesUrl(sheet, 'A:M') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+      { values: [row] },
+    )
+    position = await find()
+  }
+  const actual = position ? (await values(token, sheet, 'A' + position + ':M' + position))[0] : null
+  if ([0, 1, 2, 3, 5].some((i) => (actual?.[i] || '') !== row[i]))
+    throw new Error('Check the existing Sheet row for ' + job.code + '.')
+  return { main, extras, audio, folder }
+}

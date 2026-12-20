@@ -15,3 +15,5 @@ Standalone Next.js admin extracted from champspprt/acs at 3da76c3. Deploy it as 
 Import this repository into a new project with the Next.js preset, repository root and a distinct hostname. Use separate preview environment settings to avoid unintended production writes. The storefront URL is used only for navigation. This repository contains no customer routes. It leaves the original site and its /admin routes untouched.
 
 The original inventory editor includes camera capture, multiple photos and cover selection. For the separate photo and voice intake page, see [Quick upload setup](QUICK-UPLOAD.md).
+
+[മലയാളത്തിൽ setup നിർദേശങ്ങൾ](SETUP-ML.md)

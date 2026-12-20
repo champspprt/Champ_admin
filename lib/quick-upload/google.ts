@@ -301,7 +301,7 @@ export async function prepare(
   return { account, root, sheet }
 }
 
-const extensions: Record<string, string> = {
+export const formats: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
   'image/png': 'png',
@@ -321,11 +321,42 @@ const extensions: Record<string, string> = {
 const mime = (f: File) => f.type.split(';')[0].toLowerCase()
 export function validFile(f: File, kind: 'image' | 'audio') {
   return (
-    mime(f).startsWith(kind + '/') &&
-    !!extensions[mime(f)] &&
-    f.size > 0 &&
-    f.size <= 30 * 1024 * 1024
+    mime(f).startsWith(kind + '/') && !!formats[mime(f)] && f.size > 0 && f.size <= 30 * 1024 * 1024
   )
+}
+
+export async function reserveIds(token: string, count: number) {
+  const generated = await json<{ ids: string[] }>(
+    token,
+    drive + '/files/generateIds?space=drive&count=' + count,
+  )
+  if (generated.ids.length !== count) throw new Error('Google could not reserve upload IDs.')
+  return generated.ids
+}
+
+async function startTransfer(
+  token: string,
+  metadata: { id: string; name: string; mimeType: string; parents: string[] },
+  size: number,
+) {
+  const { mimeType } = metadata
+  const start = await request(
+    token,
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Upload-Content-Type': mimeType,
+        'X-Upload-Content-Length': String(size),
+      },
+      body: JSON.stringify(metadata),
+    },
+  )
+  const location = start.headers.get('location')
+  if (!location || new URL(location).origin !== 'https://www.googleapis.com')
+    throw new Error('Invalid Drive upload session.')
+  return location
 }
 
 async function ensureFile(token: string, id: string, parent: string, name: string, file?: File) {
@@ -335,22 +366,7 @@ async function ensureFile(token: string, id: string, parent: string, name: strin
   try {
     if (!file) await json(token, drive + '/files', metadata)
     else {
-      const start = await request(
-        token,
-        'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Upload-Content-Type': mimeType,
-            'X-Upload-Content-Length': String(file.size),
-          },
-          body: JSON.stringify(metadata),
-        },
-      )
-      const location = start.headers.get('location')
-      if (!location || new URL(location).origin !== 'https://www.googleapis.com')
-        throw new Error('Invalid Drive upload session.')
+      const location = await startTransfer(token, metadata, file.size)
       await request(token, location, {
         method: 'PUT',
         headers: { 'Content-Type': mimeType },
@@ -391,31 +407,34 @@ export async function syncJob(
   const files = [...job.photos, ...(job.voice ? [job.voice] : [])]
   const count = files.length + 1
   if (!job.ids) {
-    const generated = await json<{ ids: string[] }>(
-      token,
-      drive + '/files/generateIds?space=drive&count=' + count,
-    )
-    if (generated.ids.length !== count) throw new Error('Google could not reserve upload IDs.')
-    job = { ...job, ids: generated.ids, target }
+    job = { ...job, ids: await reserveIds(token, count), target }
     await checkpoint(job)
   }
   const [folderId, ...ids] = job.ids!
   await ensureFile(token, folderId, root, job.code)
   const links: string[] = []
   for (const [i, file] of files.entries()) {
-    const stem =
-      i === 0 ? 'main' : i === job.photos.length ? 'voice' : 'extra-' + String(i).padStart(2, '0')
-    links.push(await ensureFile(token, ids[i], folderId, stem + '.' + extensions[mime(file)], file))
+    links.push(await ensureFile(token, ids[i], folderId, uploadName(mime(file), i), file))
   }
-  const audio = job.voice ? links.pop()! : ''
+  return recordUpload(token, sheet, job.code, folderId, links, !!job.voice)
+}
+
+async function recordUpload(
+  token: string,
+  sheet: string,
+  code: string,
+  folderId: string,
+  links: string[],
+  hasVoice: boolean,
+): Promise<Receipt> {
+  const audio = hasVoice ? links.pop()! : ''
   const [main, ...extras] = links
   const folder = 'https://drive.google.com/drive/folders/' + folderId
-  const row = [job.code, main, extras.join('\n'), audio, 'NEW']
+  const row = [code, main, extras.join('\n'), audio, 'NEW']
   const header = (await values(token, sheet, 'A1:E1'))[0]
   if (uploads.columns.some((name, i) => header?.[i] !== name))
     throw new Error('Check the ACS Uploads headers before retrying.')
-  const find = async () =>
-    (await values(token, sheet, 'A:A')).findIndex((r) => r[0] === job.code) + 1
+  const find = async () => (await values(token, sheet, 'A:A')).findIndex((r) => r[0] === code) + 1
   let position = await find()
   if (!position) {
     await json(
@@ -427,7 +446,7 @@ export async function syncJob(
   }
   const actual = position ? (await values(token, sheet, 'A' + position + ':E' + position))[0] : null
   if ([0, 1, 2, 3].some((i) => (actual?.[i] || '') !== row[i]))
-    throw new Error('Check the existing Sheet row for ' + job.code + '.')
+    throw new Error('Check the existing Sheet row for ' + code + '.')
   return { main, extras, audio, folder }
 }
 
@@ -446,9 +465,9 @@ export async function googleSession(
   return result.token
 }
 
-export async function rememberGoogle(clientId: string) {
-  const code = await new Promise<string>((resolve, reject) => {
-    const fail = () => reject(Error('Allow the Google connection to remember this browser.'))
+export function googleCode(clientId: string) {
+  return new Promise<string>((resolve, reject) => {
+    const fail = () => reject(Error('Allow Google access and try again.'))
     if (!google()?.accounts) return reject(Error('Google sign-in is loading. Try again shortly.'))
     google()
       .accounts.oauth2.initCodeClient({
@@ -462,7 +481,95 @@ export async function rememberGoogle(clientId: string) {
       })
       .requestCode()
   })
-  const token = await googleSession('connect', code)
+}
+
+export async function rememberGoogle(clientId: string) {
+  const token = await googleSession('connect', await googleCode(clientId))
   if (!token) throw Error('Connect Google again.')
   return token
+}
+
+export function uploadName(type: string, index: number) {
+  const stem = type.startsWith('audio/')
+    ? 'voice'
+    : index === 0
+      ? 'main'
+      : 'extra-' + String(index).padStart(2, '0')
+  return stem + '.' + formats[type]
+}
+
+// Shared uploads only use an existing destination. Check it before granting any write.
+export async function checkDestination(token: string, { root, sheet }: Destination) {
+  await Promise.all([privateFile(token, root, folderMime), privateFile(token, sheet, sheetMime)])
+  const header = (await values(token, sheet, 'A1:E1'))[0]
+  if (uploads.columns.some((name, i) => header?.[i] !== name))
+    throw new Error('Check the ACS Uploads headers before retrying.')
+}
+
+export async function existingDestination(token: string, folder?: string, spreadsheet?: string) {
+  const account = await identity(token)
+  const root = folder || (await defaultFile(token, true, false))
+  const sheet = spreadsheet || (await defaultFile(token, false, false, root))
+  const target = { account, root, sheet }
+  await checkDestination(token, target)
+  return target
+}
+
+type Batch = { code: string; ids: string[]; files: { type: string; size: number }[] }
+
+async function confirmed(
+  token: string,
+  id: string,
+  parent: string,
+  name: string,
+  type: string,
+  size?: number,
+) {
+  try {
+    const file = await privateFile(token, id, type)
+    if (
+      file.name !== name ||
+      !file.parents?.includes(parent) ||
+      (size && Number(file.size) !== size)
+    )
+      throw Error('Drive file conflict.')
+    return true
+  } catch (e) {
+    if (e instanceof GoogleError && e.status === 404) return false
+    throw e
+  }
+}
+
+export async function beginBatch(token: string, target: Destination, { code, ids, files }: Batch) {
+  const [folder, ...media] = ids
+  await ensureFile(token, folder, target.root, code)
+  return Promise.all(
+    files.map(async ({ type, size }, i) => {
+      const name = uploadName(type, i)
+      const id = media[i]
+      if (await confirmed(token, id, folder, name, type, size)) return null
+      return startTransfer(token, { id, name, mimeType: type, parents: [folder] }, size)
+    }),
+  )
+}
+
+export async function finishBatch(token: string, target: Destination, { code, ids, files }: Batch) {
+  const [folder, ...media] = ids
+  if (!(await confirmed(token, folder, target.root, code, folderMime)))
+    throw Error('Missing folder.')
+  const links = await Promise.all(
+    files.map(async ({ type, size }, i) => {
+      if (!(await confirmed(token, media[i], folder, uploadName(type, i), type, size)))
+        throw Error('Missing media.')
+      return 'https://drive.google.com/file/d/' + media[i] + '/view'
+    }),
+  )
+  return recordUpload(
+    token,
+    target.sheet,
+    code,
+    folder,
+    links,
+    files.some((f) => f.type.startsWith('audio/')),
+  )
 }

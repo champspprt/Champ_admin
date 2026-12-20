@@ -4,13 +4,14 @@ import { storefront } from '@/lib/storefront'
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Users, CloudUpload, HardDrive, Package, Image, ArrowUpRight } from 'lucide-react'
+import { LayoutDashboard, Users, Sheet, CloudUpload, HardDrive, Package, Image, ArrowUpRight } from 'lucide-react'
 import AdminLogoutButton from './AdminLogoutButton'
 import CommandPalette from './CommandPalette'
 
 const navLinks = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/admin/quick-upload', label: 'Quick upload', icon: CloudUpload },
+  { href: '/admin/catalog', label: 'Catalog import', icon: Sheet },
   { href: '/admin/products', label: 'Products', icon: Package },
   { href: '/admin/banner', label: 'Hero slides', icon: Image },
   { href: '/admin/storage', label: 'Storage', icon: HardDrive },

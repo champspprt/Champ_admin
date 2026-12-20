@@ -21,10 +21,10 @@ const productSchema = z.object({
   category_id: z.string(),
   brand_id: z.string(),
   condition: z.enum(['new', 'excellent', 'good', 'fair']),
-  size: z.string().trim().min(1, 'Size is required'),
+  size: z.string().trim(),
   color: z.string().trim(),
   status: z.enum(['draft', 'available', 'reserved', 'sold', 'archived'])
-})
+}).refine(data => data.status === 'draft' || !!data.size, {path:['size'], message:'Size is required'})
 
 type ProductFormData = z.infer<typeof productSchema>
 
@@ -154,7 +154,7 @@ export default function ProductForm({
 
   const onSubmit = async (data: ProductFormData) => {
     if (uploading || submitting) return
-    if (images.length === 0) {
+    if (data.status !== 'draft' && images.length === 0) {
       toast.error('Please upload at least one image before launching')
       return
     }
@@ -203,6 +203,13 @@ export default function ProductForm({
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="product-editor">
       <div className="min-w-0 space-y-5">
+        {initialData?.slug.startsWith('catalog-') && initialData.status === 'draft' && (
+          <aside className="rounded-xl border p-4 text-sm">
+            Catalog draft · Check name, size, brand, category, photos and description.
+            Missing prices default to ₹999 and missing conditions to Good.
+            {status !== 'draft' && <label><input required type="checkbox"/> I checked the price and product details.</label>}
+          </aside>
+        )}
         <ImageUploader images={images} onChange={setImages} onBusy={setUploading} />
         <label>Product name
           <input required {...register('title')} placeholder="e.g. PUMA Jacket" />
@@ -214,7 +221,7 @@ export default function ProductForm({
             {errors.price && <small>{errors.price.message}</small>}
           </label>
           <label>Size
-            <input required {...register('size')} placeholder="S, 32, OS…" />
+            <input required={status !== 'draft'} {...register('size')} placeholder="S, 32, OS…" />
             {errors.size && <small>{errors.size.message}</small>}
           </label>
         </div>
@@ -348,7 +355,7 @@ export default function ProductForm({
               {['available','reserved','sold','draft','archived'].map(v=><option key={v} value={v}>{v[0].toUpperCase()+v.slice(1)}</option>)}
             </select></label>
             <label>Description<textarea {...register('description')} rows={4}/></label>
-            <label>URL slug<input {...register('slug')} placeholder="Generated automatically" />
+            <label>URL slug<input readOnly={initialData?.slug.startsWith('catalog-')} {...register('slug')} placeholder="Generated automatically" />
               {errors.slug && <small>{errors.slug.message}</small>}
             </label>
           </div>

@@ -14,17 +14,43 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import Capture from './Capture'
-import { authorize, GoogleError, identity, pick, prepare, syncJob } from '@/lib/quick-upload/google'
+import {
+  googleSession,
+  rememberGoogle,
+  destinationKey,
+  restoreDestination,
+  MissingDestination,
+  authorize,
+  GoogleError,
+  identity,
+  pick,
+  prepare,
+  syncJob,
+} from '@/lib/quick-upload/google'
 import { geminiPrompt } from '@/lib/quick-upload/handoff'
 import { openQueue, persist, queued, type Destination, type Job } from '@/lib/quick-upload/queue'
 
-type Props = { owner: string; clientId: string; pickerKey: string }
+type Props = {
+  remember: boolean
+  fixedFolder: string
+  fixedSheet: string
+  owner: string
+  clientId: string
+  pickerKey: string
+}
 type Session = { token: string; account: string; target?: Destination }
 const explain = (e: unknown) => (e instanceof Error ? e.message : 'Please try again.')
 const link = 'inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 text-xs'
 const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 
-export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
+export default function QuickUpload({
+  remember,
+  fixedFolder,
+  fixedSheet,
+  owner,
+  clientId,
+  pickerKey,
+}: Props) {
   const [db, setDb] = useState<IDBDatabase>()
   const [jobs, setJobs] = useState<Job[]>([])
   const [session, setSession] = useState<Session>()
@@ -34,6 +60,8 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
   const [online, setOnline] = useState(true)
   const [folder, setFolder] = useState('')
   const [sheet, setSheet] = useState('')
+  const [missing, setMissing] = useState(false)
+  const pinned = !!(fixedFolder || fixedSheet)
   const [prompt, setPrompt] = useState('')
   const running = useRef(false)
   const pending = jobs.filter((j) => !j.saved)
@@ -74,28 +102,98 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
     }
   }, [owner])
 
+  const [restoring, setRestoring] = useState(remember)
+  const restoreOnce = useRef(false)
+  useEffect(() => {
+    if (!remember || !clientId || !db || !online || restoreOnce.current) return
+    restoreOnce.current = true
+    async function resume(store: IDBDatabase) {
+      try {
+        const token = await googleSession('resume')
+        if (!token) return
+        const account = await identity(token)
+        if (pinned && (!fixedFolder || !fixedSheet))
+          throw Error('Check both Quick Upload destination settings.')
+        const saved = pinned ? undefined : restoreDestination(owner, account, await queued(store), localStorage)
+        const root = fixedFolder || saved?.root || ''
+        const file = fixedSheet || saved?.sheet || ''
+        setFolder(root)
+        setSheet(file)
+        setSession({ account, token })
+        if (
+          root &&
+          file &&
+          localStorage.getItem(destinationKey(owner, account) + ':sync') ===
+            JSON.stringify([root, file])
+        ) {
+          const destination = await prepare(token, account, root, file)
+          setSession({ account, token, target: destination })
+        }
+      } catch (e) {
+        setProblem(explain(e))
+      } finally {
+        setRestoring(false)
+      }
+    }
+    void resume(db)
+  }, [remember, clientId, db, online, owner, pinned, fixedFolder, fixedSheet])
+
+  async function disconnect() {
+    setBusy(true)
+    try {
+      if (remember) await googleSession('disconnect')
+      if (session) localStorage.removeItem(destinationKey(owner, session.account) + ':sync')
+      setSession(undefined)
+    } catch (e) {
+      setProblem(explain(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function add(photos: File[], voice?: File) {
     if (!db) throw new Error('Storage unavailable')
     const created = Date.now()
     const code =
-      'ACS-' + created.toString(36).toUpperCase() + '-' + crypto.randomUUID().slice(0, 6).toUpperCase()
+      'ACS-' +
+      created.toString(36).toUpperCase() +
+      '-' +
+      crypto.randomUUID().slice(0, 6).toUpperCase()
     await upsert(db, { code, created, photos, voice, target })
     toast.success('Queued on this device · ' + code)
   }
 
-  async function setup(action: 'connect' | 'folder' | 'sheet' | 'start') {
+  async function setup(action: 'connect' | 'folder' | 'sheet' | 'start' | 'create') {
+    setMissing(false)
     setProblem('')
     setBusy(true)
     try {
       if (action === 'connect') {
-        const token = await authorize(clientId)
+        const token = remember ? await rememberGoogle(clientId) : await authorize(clientId)
         const account = await identity(token)
+        if (pinned && (!fixedFolder || !fixedSheet))
+          throw new Error('Set both ACS_UPLOAD_FOLDER_ID and ACS_UPLOAD_SHEET_ID.')
+        const saved = pinned ? undefined : restoreDestination(owner, account, jobs, localStorage)
+        setFolder(fixedFolder || saved?.root || '')
+        setSheet(fixedSheet || saved?.sheet || '')
         setSession({ token, account })
-        setFolder('')
-        setSheet('')
       } else if (session) {
-        if (action === 'start') {
-          const destination = await prepare(session.token, session.account, folder, sheet)
+        if (action === 'start' || action === 'create') {
+          const destination = await prepare(
+            session.token,
+            session.account,
+            folder,
+            sheet,
+            action === 'create',
+          )
+          localStorage.setItem(destinationKey(owner, session.account), JSON.stringify(destination))
+          if (remember)
+            localStorage.setItem(
+              destinationKey(owner, session.account) + ':sync',
+              JSON.stringify([destination.root, destination.sheet]),
+            )
+          setFolder(destination.root)
+          setSheet(destination.sheet)
           setSession({ ...session, target: destination })
           setJobs((prev) => prev.map((j) => (j.saved ? j : { ...j, error: undefined })))
         } else {
@@ -105,6 +203,7 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
       }
     } catch (e) {
       if (e instanceof GoogleError && e.status === 401) setSession(undefined)
+      setMissing(e instanceof MissingDestination)
       setProblem(explain(e))
     } finally {
       setBusy(false)
@@ -130,9 +229,17 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
           return
         }
         item = latest
-        const saved = await syncJob(session.token, target, item, async (partial) => {
-          item = partial
-          await upsert(db, partial)
+        const upload = (token: string) =>
+          syncJob(token, target, item, async (partial) => {
+            item = partial
+            await upsert(db, partial)
+          })
+        const saved = await upload(session.token).catch(async (error) => {
+          if (!remember || !(error instanceof GoogleError) || error.status !== 401) throw error
+          const token = await googleSession('resume')
+          if (!token || (await identity(token)) !== session.account) throw error
+          setSession({ ...session, token })
+          return upload(token)
         })
         await upsert(db, { code: item.code, created: item.created, photos: [], saved, target })
       } catch (e) {
@@ -153,7 +260,7 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
         running.current = false
         setActive('')
       })
-  }, [jobs, db, active, session, target, online, owner, upsert])
+  }, [jobs, db, active, session, target, online, owner, upsert, remember])
 
   async function remove(item: Job) {
     if (
@@ -196,7 +303,13 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
       <div className="flex items-center justify-between gap-2 mb-5">
         <h1 className="text-3xl md:text-4xl font-bold tracking-tight">Quick upload</h1>
         <span className="rounded-full px-3 py-2 bg-secondary flex gap-1.5 items-center text-xs font-semibold">
-          {!online ? <WifiOff size={15} /> : target ? <CloudCheck size={16} /> : <Cloud size={16} />}
+          {!online ? (
+            <WifiOff size={15} />
+          ) : target ? (
+            <CloudCheck size={16} />
+          ) : (
+            <Cloud size={16} />
+          )}
           {!online ? 'Offline' : target ? 'Connected' : 'On device'}
         </span>
       </div>
@@ -223,15 +336,23 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
             </div>
             {!clientId ? (
               <p>Google setup is pending. Add GOOGLE_CLIENT_ID to the admin deployment to sync.</p>
+            ) : restoring ? (
+              <p>
+                {online
+                  ? 'Checking saved Google connection…'
+                  : 'Offline · Photos and voice stay queued.'}
+              </p>
             ) : !session ? (
               <>
                 <p>
-                  Use your Google account for private uploads. Reconnect after a reload or when access
-                  expires.
+                  Use your Google account for private uploads.{' '}
+                  {remember
+                    ? 'This browser will reconnect and resume pending uploads after Start sync. Disconnect to forget this connection.'
+                    : 'Reconnect after a reload or when Google access expires.'}
                 </p>
                 <button
                   className="quick-control bg-foreground text-background w-full"
-                  disabled={!online || busy}
+                  disabled={!online || !db || busy}
                   onClick={() => setup('connect')}
                 >
                   {busy ? 'Connecting…' : 'Connect Google'}
@@ -244,10 +365,38 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
                   <>
                     <p>
                       Use the app’s private folder and spreadsheet. ACS Uploads holds the links and
-                      status. ACS Details holds the reviewed product details. Missing tabs are created on
-                      sync.
+                      status. ACS Details holds the reviewed product details. Missing tabs are
+                      created on sync.
                     </p>
-                    {pickerKey && (
+                    {sheet && (
+                      <a
+                        className={link}
+                        target="_blank"
+                        rel="noreferrer"
+                        href={'https://docs.google.com/spreadsheets/d/' + sheet + '/edit'}
+                      >
+                        {pinned ? 'Fixed spreadsheet' : 'Saved spreadsheet'} · {sheet.slice(-8)}
+                      </a>
+                    )}
+                    {missing && !pinned && (
+                      <button
+                        className={link}
+                        disabled={busy || !online}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              'Create missing Quick Upload files in ' +
+                                session.account +
+                                '? Existing uploads will stay in their original sheet.',
+                            )
+                          )
+                            void setup('create')
+                        }}
+                      >
+                        Create missing files and sync
+                      </button>
+                    )}
+                    {pickerKey && !pinned && (
                       <div className="flex gap-4 flex-wrap">
                         <button className={link} disabled={busy} onClick={() => setup('folder')}>
                           {folder ? 'Folder selected ✓' : 'Choose folder'}
@@ -288,8 +437,8 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
                   </div>
                 )}
                 <button
-                  disabled={busy || !!active}
-                  onClick={() => setSession(undefined)}
+                  disabled={restoring || busy || !!active}
+                  onClick={disconnect}
                   className="text-xs underline disabled:opacity-50"
                 >
                   Disconnect
@@ -305,7 +454,9 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
               </span>
             </div>
             {!jobs.length && (
-              <p className="text-sm text-foreground/65 mt-3">Your upload history will appear here.</p>
+              <p className="text-sm text-foreground/65 mt-3">
+                Your upload history will appear here.
+              </p>
             )}
             <div className="max-h-[430px] overflow-auto">
               {[...jobs].reverse().map((j) => (

@@ -15,9 +15,9 @@ Open **Admin → Quick upload** at `/admin/quick-upload`. This captures inventor
 ## Connect your account
 
 - Sign into ACS Admin. Choose **Connect Google**, select your Pro account and check the email displayed. Your ACS login and Drive account can differ.
-- With Picker enabled, choose the private folder and spreadsheet if you want to use existing files. The selected Google account must own both, with sharing turned off. Re-select the same files on reconnection. A copied URL alone cannot grant access.
-- Otherwise **Start sync** finds or creates the private **ACS Product Uploads** folder and **ACS Product Database** spreadsheet for this app. It prepares **ACS Uploads** and **ACS Details**, leaving unrelated tabs alone. If it finds the exact previous 13-column layout, it hides F–M without deleting or moving any old data. Incompatible headers stop the upload. Avoid changing headers or the Product ID column.
-- The access token stays in memory. Reconnect after leaving the page, reloading or token expiry. Disconnect ends the current app session. Remove access in your Google account if you want to revoke the grant.
+- With Picker enabled, choose the private folder and spreadsheet if you want to use existing files. The selected Google account must own both, with sharing turned off. The browser remembers a successful selection for this admin and Google account. It can also recover the destination from existing local jobs. A copied URL alone cannot grant access.
+- Otherwise **Start sync** looks for the private **ACS Product Uploads** folder and **ACS Product Database** spreadsheet for this app. If no destination is found, check the account first. Only use **Create missing files and sync** for a new setup. It prepares **ACS Uploads** and **ACS Details**, leaving unrelated tabs alone. If it finds the exact previous 13-column layout, it hides F–M without deleting or moving any old data. Incompatible headers stop the upload. Avoid changing headers or the Product ID column.
+- With only GOOGLE_CLIENT_ID, access is in memory and requires reconnecting after reload. To remember Quick Upload, configure GOOGLE_CLIENT_SECRET for the same web client as a server-only Vercel secret and redeploy. Do not prefix it with NEXT_PUBLIC_. Use the exact authorized JavaScript origin. Connect once and press Start sync. The app can resume queued uploads when reopened on the same origin in the same browser. Keep the page open until uploads finish.
 
 ## Each product
 
@@ -28,3 +28,13 @@ Open **Admin → Quick upload** at `/admin/quick-upload`. This captures inventor
 5. For regular uploads select **Copy Gemini prompt**, open Gemini using the same Google account and paste the prompt. If the Gemini app cannot access a private file, attach it from the product folder. Check all proposed edits and approve only if correct. Verify the actual row and edited file before listing. No schedule, background Gemini agent or automatic publishing is enabled.
 
 Run the offline Quick upload checks with Node 24 using `node --experimental-transform-types --test tests/quick-upload.test.mjs`.
+
+### Use one destination on every device
+
+Set both ACS_UPLOAD_FOLDER_ID and ACS_UPLOAD_SHEET_ID in the admin deployment and redeploy. Use the private upload folder ID and the spreadsheet ID containing ACS Uploads, separate from the Products catalog. The Google account must own both and the OAuth app must already have drive.file access. The lock disables switching and file creation. If either ID is missing or inaccessible, sync stops. Existing files and queued items are never migrated. Resolve pending uploads for a different destination before enabling the lock.
+
+### Remembered Google access
+
+The popup code flow uses the admin origin for token exchange. The server encrypts the refresh token into an HttpOnly, SameSite=Strict cookie tied to this admin, origin and OAuth client for up to 30 days. Access tokens remain in memory. Disconnect or admin logout clears the cookie. To revoke the grant, remove the app in Google Account settings. OAuth External apps in Testing generally receive seven-day refresh tokens for Drive access. Google revocation, browser data removal, secret rotation or expiry requires connecting again. Use a trusted device. Catalog import has separate consent.
+
+Verify on a test account by syncing one item, reloading, checking that the same account and sheet resume and then disconnecting and reloading to confirm automatic sync stops. Do not clear browser data with unsynced media.

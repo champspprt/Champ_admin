@@ -12,6 +12,9 @@ export default async function QuickUploadPage() {
   return (
     <QuickUpload
       owner={user.id}
+      remember={!!process.env.GOOGLE_CLIENT_SECRET}
+      fixedFolder={process.env.ACS_UPLOAD_FOLDER_ID?.trim() || ''}
+      fixedSheet={process.env.ACS_UPLOAD_SHEET_ID?.trim() || ''}
       clientId={process.env.GOOGLE_CLIENT_ID || ''}
       pickerKey={process.env.GOOGLE_PICKER_KEY || ''}
     />

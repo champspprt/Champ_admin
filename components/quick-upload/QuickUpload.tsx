@@ -243,8 +243,9 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
                 {!target ? (
                   <>
                     <p>
-                      Use the app’s private folder and spreadsheet. They will be created if missing. Only
-                      the ACS Uploads tab is used.
+                      Use the app’s private folder and spreadsheet. ACS Uploads holds the links and
+                      status. ACS Details holds the reviewed product details. Missing tabs are created on
+                      sync.
                     </p>
                     {pickerKey && (
                       <div className="flex gap-4 flex-wrap">

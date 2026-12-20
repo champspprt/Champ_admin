@@ -9,7 +9,7 @@ export function geminiPrompt(job: Job) {
   return [
     'Prepare ACS product ' +
       job.code +
-      ' for review. Use the existing row in the ACS Uploads tab of https://docs.google.com/spreadsheets/d/' +
+      ' for review. Match exactly one existing Product ID in the ACS Uploads tab of https://docs.google.com/spreadsheets/d/' +
       job.target.sheet +
       '/edit .',
     'Main image to edit: ' + main,
@@ -22,6 +22,8 @@ export function geminiPrompt(job: Job) {
     'Extract the stated name, price INR, size, condition and notes. Do not guess. Show the edited image and fields together. Ask for corrections or approval and WAIT.',
     'Only after approval, save the edited image as a new private file in ' +
       job.saved.folder +
-      '. Verify the file and update only this product’s existing row by ID. Use Edited Image, Name, Price INR, Size, Condition and Notes. Set Status to REVIEWED only after verification. Keep source links unchanged. Never append a duplicate or publish. If blocked, report the missing step honestly.',
+      '. Verify the file before writing to the spreadsheet.',
+    'In ACS Details, find the same Product ID in column A. Update its row or add one if missing. Save Product ID, Edited Image (private link), Name, Price INR, Size, Condition and Notes in columns A–G. Never overwrite an existing value with a guess. If IDs are ambiguous, stop and ask.',
+    'Read back ACS Details for this ID. Only after verification, change only Status (column E) in ACS Uploads to REVIEWED. Keep columns A–D untouched. Never add columns to ACS Uploads. Never append a duplicate or publish. If blocked, report the missing step honestly.',
   ].join('\n')
 }

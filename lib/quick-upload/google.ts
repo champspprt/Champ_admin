@@ -73,22 +73,17 @@ const drive = 'https://www.googleapis.com/drive/v3'
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets'
 const folderMime = 'application/vnd.google-apps.folder'
 const sheetMime = 'application/vnd.google-apps.spreadsheet'
-const tab = 'ACS Uploads'
-const columns = [
-  'Product ID',
-  'Edit Image',
-  'Extra Images',
-  'Voice',
-  'Status',
-  'Folder',
-  'Created At',
-  'Edited Image',
-  'Name',
-  'Price INR',
-  'Size',
-  'Condition',
-  'Notes',
-]
+const uploads = {
+  title: 'ACS Uploads',
+  columns: ['Product ID', 'Edit Image', 'Extra Images', 'Voice', 'Status'],
+  end: 'E',
+}
+const details = {
+  title: 'ACS Details',
+  columns: ['Product ID', 'Edited Image', 'Name', 'Price INR', 'Size', 'Condition', 'Notes'],
+  end: 'G',
+}
+const previousHeader = [...uploads.columns, 'Folder', 'Created At', ...details.columns.slice(1)]
 const fields = 'id,name,mimeType,shared,trashed,ownedByMe,size,parents'
 type Meta = {
   id: string
@@ -187,12 +182,12 @@ async function defaultFile(token: string, folder: boolean, root?: string) {
   ).id
 }
 
-function valuesUrl(sheet: string, range: string) {
+function valuesUrl(sheet: string, range: string, tab = uploads.title) {
   return sheets + '/' + sheet + '/values/' + encodeURIComponent("'" + tab + "'!" + range)
 }
 
-async function values(token: string, sheet: string, range: string) {
-  return (await json<{ values?: string[][] }>(token, valuesUrl(sheet, range))).values || []
+async function values(token: string, sheet: string, range: string, tab = uploads.title) {
+  return (await json<{ values?: string[][] }>(token, valuesUrl(sheet, range, tab))).values || []
 }
 
 export async function prepare(token: string, account: string, folderId?: string, sheetId?: string) {
@@ -201,22 +196,65 @@ export async function prepare(token: string, account: string, folderId?: string,
   const sheet = sheetId || (await defaultFile(token, false, root))
   await privateFile(token, sheet, sheetMime)
   const url = sheets + '/' + sheet
-  const info = await json<{ sheets: { properties: { title: string } }[] }>(
+  const info = await json<{ sheets: { properties: { title: string; sheetId: number } }[] }>(
     token,
-    url + '?fields=sheets(properties(title))',
+    url + '?fields=sheets(properties(title,sheetId))',
   )
-  if (!info.sheets.some((s) => s.properties.title === tab)) {
-    await json(token, url + ':batchUpdate', {
-      requests: [{ addSheet: { properties: { title: tab, gridProperties: { frozenRowCount: 1 } } } }],
-    })
+  const requests: object[] = []
+  const initialize = []
+  for (const tab of [uploads, details]) {
+    const current = info.sheets.find((s) => s.properties.title === tab.title)
+    if (!current) {
+      requests.push({
+        addSheet: {
+          properties: {
+            title: tab.title,
+            gridProperties: { frozenRowCount: 1, columnCount: tab.columns.length },
+          },
+        },
+      })
+    } else {
+      const header = (await values(token, sheet, '1:1', tab.title))[0]
+      if (header) {
+        if (
+          tab === uploads &&
+          header.length === previousHeader.length &&
+          previousHeader.every((name, i) => header[i] === name)
+        ) {
+          // Preserve historical rows and their links. Only collapse the former extra fields.
+          requests.push({
+            updateDimensionProperties: {
+              range: {
+                sheetId: current.properties.sheetId,
+                dimension: 'COLUMNS',
+                startIndex: uploads.columns.length,
+                endIndex: previousHeader.length,
+              },
+              properties: { hiddenByUser: true },
+              fields: 'hiddenByUser',
+            },
+          })
+        } else if (
+          header.length !== tab.columns.length ||
+          tab.columns.some((name, i) => header[i] !== name)
+        ) {
+          throw new Error('Check the column names on ' + tab.title + '. No data was overwritten.')
+        }
+        continue
+      }
+      if ((await values(token, sheet, 'A2:' + tab.end, tab.title)).length)
+        throw new Error(tab.title + ' already has data with no headers.')
+    }
+    initialize.push(tab)
   }
-  const header = (await values(token, sheet, 'A1:M1'))[0]
-  if (!header) {
-    if ((await values(token, sheet, 'A2:M')).length)
-      throw new Error('ACS Uploads already has data with no headers.')
-    await json(token, valuesUrl(sheet, 'A1:M1') + '?valueInputOption=RAW', { values: [columns] }, 'PUT')
-  } else if (columns.some((name, i) => header[i] !== name)) {
-    throw new Error('The ACS Uploads column names differ. No data was overwritten.')
+  if (requests.length) await json(token, url + ':batchUpdate', { requests })
+  for (const tab of initialize) {
+    await json(
+      token,
+      valuesUrl(sheet, 'A1:' + tab.end + '1', tab.title) + '?valueInputOption=RAW',
+      { values: [tab.columns] },
+      'PUT',
+    )
   }
   return { account, root, sheet }
 }
@@ -325,30 +363,22 @@ export async function syncJob(
   const audio = job.voice ? links.pop()! : ''
   const [main, ...extras] = links
   const folder = 'https://drive.google.com/drive/folders/' + folderId
-  const row = [
-    job.code,
-    main,
-    extras.join('\n'),
-    audio,
-    'NEW',
-    folder,
-    new Date(job.created).toISOString(),
-  ]
-  const header = (await values(token, sheet, 'A1:M1'))[0]
-  if (columns.some((name, i) => header?.[i] !== name))
+  const row = [job.code, main, extras.join('\n'), audio, 'NEW']
+  const header = (await values(token, sheet, 'A1:E1'))[0]
+  if (uploads.columns.some((name, i) => header?.[i] !== name))
     throw new Error('Check the ACS Uploads headers before retrying.')
   const find = async () => (await values(token, sheet, 'A:A')).findIndex((r) => r[0] === job.code) + 1
   let position = await find()
   if (!position) {
     await json(
       token,
-      valuesUrl(sheet, 'A:M') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
+      valuesUrl(sheet, 'A:E') + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',
       { values: [row] },
     )
     position = await find()
   }
-  const actual = position ? (await values(token, sheet, 'A' + position + ':M' + position))[0] : null
-  if ([0, 1, 2, 3, 5].some((i) => (actual?.[i] || '') !== row[i]))
+  const actual = position ? (await values(token, sheet, 'A' + position + ':E' + position))[0] : null
+  if ([0, 1, 2, 3].some((i) => (actual?.[i] || '') !== row[i]))
     throw new Error('Check the existing Sheet row for ' + job.code + '.')
   return { main, extras, audio, folder }
 }

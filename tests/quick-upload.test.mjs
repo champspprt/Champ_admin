@@ -37,6 +37,72 @@ test('Gemini handoff matches the product ID, private media and existing Sheet', 
     assert.ok(prompt.includes(ref))
   }
   assert.match(prompt, /WAIT/)
+  assert.match(prompt, /In ACS Details, find the same Product ID/)
+  assert.match(prompt, /only Status .* in ACS Uploads/)
   assert.match(prompt, /Never append a duplicate/)
   assert.throws(() => geminiPrompt({}), /Wait for Google sync/)
+})
+
+const uploads = ['Product ID', 'Edit Image', 'Extra Images', 'Voice', 'Status']
+const details = ['Product ID', 'Edited Image', 'Name', 'Price INR', 'Size', 'Condition', 'Notes']
+
+function mockSheets(t, headers = {}) {
+  const changes = []
+  t.mock.method(globalThis, 'fetch', (raw, options) => {
+    const url = new URL(raw)
+    const path = decodeURIComponent(url.pathname)
+    const file = path.split('/').pop()
+    if (path.startsWith('/drive/v3/files/')) {
+      const suffix = file === 'root' ? 'folder' : 'spreadsheet'
+      return Response.json({ id: file, ownedByMe: true, mimeType: 'application/vnd.google-apps.' + suffix })
+    }
+    if (options.method) {
+      changes.push({ method: options.method, path, ...JSON.parse(options.body) })
+      return Response.json({})
+    }
+    if (path.endsWith('/spreadsheets/sheet')) {
+      return Response.json({ sheets: Object.keys(headers).map((title, sheetId) => ({
+        properties: { title, sheetId },
+      })) })
+    }
+    const title = file.split("'")[1]
+    assert.ok(title in headers)
+    return Response.json({ values: headers[title] ? [headers[title]] : [] })
+  })
+  return changes
+}
+
+test('setup creates a five-column inbox and an independent review tab', async (t) => {
+  const changes = mockSheets(t)
+  await prepare('test', account, 'root', 'sheet')
+  const [tabs, inbox, review] = changes
+  assert.deepEqual(tabs.requests.map(r => r.addSheet.properties.gridProperties.columnCount), [5, 7])
+  assert.ok(inbox.path.endsWith("'ACS Uploads'!A1:E1"))
+  assert.deepEqual(inbox.values, [uploads])
+  assert.ok(review.path.endsWith("'ACS Details'!A1:G1"))
+  assert.deepEqual(review.values, [details])
+  assert.equal(changes.length, 3)
+})
+
+test('valid existing tabs are left intact', async (t) => {
+  const changes = mockSheets(t, {'ACS Uploads':uploads, 'ACS Details':details})
+  await prepare('test', account, 'root', 'sheet')
+  assert.deepEqual(changes, [])
+})
+
+test('only the known legacy extra columns are hidden and no cells are deleted', async (t) => {
+  const legacy = [...uploads, 'Folder', 'Created At', ...details.slice(1)]
+  const changes = mockSheets(t, {'ACS Uploads':legacy, 'ACS Details':details})
+  await prepare('test', account, 'root', 'sheet')
+  assert.equal(changes.length, 1)
+  assert.deepEqual(changes[0].requests, [{updateDimensionProperties: {
+    range: {sheetId:0,dimension:'COLUMNS',startIndex:5,endIndex:13},
+    properties:{hiddenByUser:true}, fields:'hiddenByUser',
+  }}])
+})
+
+test('incompatible details tab prevents partial setup and preserves existing data', async (t) => {
+  const changes = mockSheets(t, {'ACS Details':['Unrelated data']})
+  await assert.rejects(prepare('test', account, 'root', 'sheet'), /ACS Details/)
+  assert.deepEqual(changes, [])
 })

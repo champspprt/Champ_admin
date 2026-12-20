@@ -22,7 +22,7 @@ type Props = { owner: string; clientId: string; pickerKey: string }
 type Session = { token: string; account: string; target?: Destination }
 const explain = (e: unknown) => (e instanceof Error ? e.message : 'Please try again.')
 const link = 'inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 text-xs'
-const panel = 'border border-border rounded-2xl p-4 sm:p-6'
+const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 
 export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
   const [db, setDb] = useState<IDBDatabase>()
@@ -205,7 +205,7 @@ export default function QuickUpload({ owner, clientId, pickerKey }: Props) {
           {problem}
         </p>
       )}
-      <div className="grid gap-5 lg:grid-cols-[1.25fr_1fr] items-start">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.25fr_1fr] items-start">
         <div className={panel}>
           {db ? <Capture add={add} /> : <p>Opening device storage…</p>}
           <p className="text-xs text-foreground/65 mt-3 leading-5">

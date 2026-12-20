@@ -278,7 +278,7 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
         </div>
         {voice && audio && (
           <div className="flex gap-2 items-center">
-            <audio src={audio} controls className="min-w-0 flex-1 h-11" />
+            <audio src={audio} controls className="w-0 min-w-0 flex-1 h-11" />
             <button
               disabled={mode !== 'idle'}
               onClick={() => setVoice(undefined)}

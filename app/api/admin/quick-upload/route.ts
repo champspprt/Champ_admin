@@ -4,7 +4,13 @@ import { isAdminAuthenticated } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { open, seal } from '@/lib/quick-upload/session'
 import { chunkSize } from '@/lib/quick-upload/relay'
-import { beginBatch, finishBatch, formats, reserveIds } from '@/lib/quick-upload/google'
+import {
+  SheetConfirmationError,
+  beginBatch,
+  finishBatch,
+  formats,
+  reserveIds,
+} from '@/lib/quick-upload/google'
 import { ownerStore, SetupError, uploadOwner } from '@/lib/quick-upload/owner'
 
 export const maxDuration = 60
@@ -133,6 +139,7 @@ export async function POST(req: NextRequest) {
       ),
     })
   } catch (error) {
+    if (error instanceof SheetConfirmationError) return fail(error.message, 502)
     if (error instanceof SetupError) return fail(error.message, 503)
     if (error instanceof z.ZodError || error instanceof SyntaxError)
       return fail('Check upload details, media types and sizes.')

@@ -23,7 +23,9 @@ After **Automatic sync is on**, signed-in admins can queue photos and voice. The
 
 ## Recovery on the original device
 
-If an earlier per-browser Google grant exists, the owner can explicitly select **Use previous Google connection**. The server checks the original admin, origin, OAuth client, token and destination before saving the connection. After connecting it reads back the saved grant, requests a fresh access token and checks the folder and sheet. Go back to **Resume queued uploads**. Never clear browser storage while uploads are pending.
+Open **Owner settings** inside the Drive & Sheets panel. This keeps the capture form open. The separate page at `/admin/quick-upload/settings` also explains missing permissions if the signed-in admin is not the upload owner.
+
+If an earlier per-browser Google grant exists, the owner can explicitly select **Use previous Google connection**. The server checks the original admin, origin, OAuth client, token and destination before saving the connection. After connecting it reads back the saved grant, requests a fresh access token and checks the folder and sheet. Select **Resume queued uploads** to recheck access and continue on this device. Never clear browser storage while uploads are pending.
 
 One allowlisted admin without a service key can choose **Connect Google on this device**. The encrypted HttpOnly cookie lasts up to 30 days, ends at admin logout, and works on that browser only. Google revocation or Testing expiry can end it earlier. Configure the service key and use shared owner setup for multiple devices. Both modes send media to Drive and verify the same five columns in Sheets.
 

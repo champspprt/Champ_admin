@@ -6,9 +6,21 @@ import { googleCode } from '@/lib/quick-upload/google'
 import { ownerDestination, disconnectOwner, reuseConnection } from '@/lib/quick-upload/relay'
 import type { Destination } from '@/lib/quick-upload/queue'
 
-type Props = { clientId: string; deviceOnly: boolean; setupIssue: string; canReuse: boolean }
+export type OwnerSettingsProps = {
+  clientId: string
+  deviceOnly: boolean
+  setupIssue: string
+  canReuse: boolean
+}
+type Props = OwnerSettingsProps & { onClose?: () => void }
 
-export default function OwnerSettings({ clientId, deviceOnly, setupIssue, canReuse }: Props) {
+export default function OwnerSettings({
+  clientId,
+  deviceOnly,
+  setupIssue,
+  canReuse,
+  onClose,
+}: Props) {
   const [target, setTarget] = useState<Destination>()
   const [busy, setBusy] = useState(!setupIssue)
   const [problem, setProblem] = useState('')
@@ -66,10 +78,26 @@ export default function OwnerSettings({ clientId, deviceOnly, setupIssue, canReu
 
   return (
     <section className="max-w-lg mx-auto space-y-5">
-      <a href="/admin/quick-upload" className="text-sm underline">
-        ← Quick upload
-      </a>
-      <h1 className="text-3xl font-bold">Drive &amp; Sheets settings</h1>
+      {onClose ? (
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="font-bold text-base">Drive &amp; Sheets settings</h3>
+          <button
+            type="button"
+            disabled={busy}
+            className="min-h-11 px-3 underline"
+            onClick={onClose}
+          >
+            Close
+          </button>
+        </div>
+      ) : (
+        <>
+          <a href="/admin/quick-upload" className="text-sm underline">
+            ← Quick upload
+          </a>
+          <h1 className="text-3xl font-bold">Drive &amp; Sheets settings</h1>
+        </>
+      )}
       {setupIssue ? (
         <p role="alert">{setupIssue}</p>
       ) : (
@@ -119,12 +147,23 @@ export default function OwnerSettings({ clientId, deviceOnly, setupIssue, canReu
                   Open spreadsheet
                 </a>
               </div>
-              <a
-                className="quick-control w-full bg-foreground text-background"
-                href="/admin/quick-upload"
-              >
-                Resume queued uploads
-              </a>
+              {onClose ? (
+                <button
+                  type="button"
+                  className="quick-control w-full bg-foreground text-background"
+                  disabled={busy}
+                  onClick={onClose}
+                >
+                  Resume queued uploads
+                </button>
+              ) : (
+                <a
+                  className="quick-control w-full bg-foreground text-background"
+                  href="/admin/quick-upload"
+                >
+                  Resume queued uploads
+                </a>
+              )}
             </div>
           ) : (
             <>

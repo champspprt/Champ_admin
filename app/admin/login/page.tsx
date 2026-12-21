@@ -31,10 +31,11 @@ export default function LoginPage() {
       }
 
       toast.success('Authenticated successfully')
-      router.push('/admin')
+      const next = new URLSearchParams(window.location.search).get('next')
+      router.replace(next === 'upload-settings' ? '/admin/quick-upload/settings' : '/admin')
       router.refresh()
-    } catch (err: any) {
-      toast.error(err.message || 'Login failed')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Login failed')
     } finally {
       setLoading(false)
     }

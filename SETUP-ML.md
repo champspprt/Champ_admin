@@ -21,7 +21,7 @@
 
 ## പഴയ connection വീണ്ടെടുക്കാൻ
 
-Pending items ഉള്ള അതേ ഫോണിൽ **Owner settings** തുറക്കുക. **Use previous Google connection** കാണുന്നുണ്ടെങ്കിൽ ആദ്യം അത് ഉപയോഗിക്കാം. പഴയ browser അനുമതി ഇപ്പോഴും സാധുവാണെങ്കിൽ വീണ്ടും Google login വേണ്ട. **Automatic sync is on** വന്നാൽ **Resume queued uploads** അമർത്തുക.
+Pending items ഉള്ള അതേ ഫോണിലും browser-ലും **Quick upload → Drive & Sheets → Owner settings** അമർത്തുക. അതേ പേജിൽ settings തുറക്കും. ബട്ടൺ കാണുന്നില്ലെങ്കിൽ `/admin/quick-upload/settings` തുറന്ന് നിലവിലെ admin login-ന് അനുമതിയുണ്ടോ എന്ന് നോക്കുക. **Use previous Google connection** കാണുന്നുണ്ടെങ്കിൽ ആദ്യം അത് ഉപയോഗിക്കാം. പഴയ browser അനുമതി ഇപ്പോഴും സാധുവാണെങ്കിൽ വീണ്ടും Google login വേണ്ട. **Automatic sync is on** വന്നാൽ **Resume queued uploads** അമർത്തുക.
 
 ഒറ്റ admin മാത്രം ഉള്ളപ്പോൾ `SUPABASE_SERVICE_ROLE_KEY` നൽകിയിട്ടില്ലെങ്കിൽ **Connect Google on this device** ഉപയോഗിക്കാം. ആ browser-ൽ പരമാവധി 30 ദിവസം അല്ലെങ്കിൽ admin logout വരെ മാത്രമേ അനുമതി സൂക്ഷിക്കൂ. മറ്റു ഫോണിലും ഒരേ connection ലഭിക്കാൻ server key ആവശ്യമാണ്. രണ്ടു രീതിയിലും ഫോട്ടോയും voice-ഉം Drive-ലേക്കും അവയുടെ links Sheet-ലേക്കും പോകും.
 

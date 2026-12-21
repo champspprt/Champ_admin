@@ -13,9 +13,13 @@ export function configured() {
     process.env.ADMIN_EMAIL?.trim())
 }
 
-export const isAdminAuthenticated = cache(async () => {
-  if (!configured()) return false
+export const getAdminUser = cache(async () => {
+  if (!configured()) return null
   const supabase = await createClient()
   const { data: { user }, error } = await supabase.auth.getUser()
-  return !error && isAllowedAdmin(user?.email)
+  return !error && user && isAllowedAdmin(user.email) ? user : null
 })
+
+export async function isAdminAuthenticated() {
+  return !!(await getAdminUser())
+}

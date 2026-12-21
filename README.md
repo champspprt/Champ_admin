@@ -26,6 +26,10 @@ Open /admin/catalog after signing in. Keep the existing Supabase settings and GO
 
 Paste the Sheets URL, connect, preview, select rows and save drafts. The Products tab must contain the headers in lib/catalog.ts within A–Z. Use plain Drive file URLs with extra links separated by newlines. The browser reads Drive directly with an in-memory access token and sends optimized images and row data to the signed-in admin API. No AI service, Picker, scheduled job, sheet writes or new migration is needed. Keep the tab open. Reconnect to refresh expired access.
 
-Check review messages before leaving the preview. Empty names use Product ID, empty or invalid prices use ₹999 and unknown conditions use Good. Unmatched brands and categories stay unassigned. Match by name and complete missing details in Products before publishing. Keep the catalog- slug unchanged for duplicate protection. Reimport skips existing rows even after editing. Missing photos are allowed. Broken links, inaccessible photos and invalid IDs require correction. Limit photos to JPEG/PNG/WebP, 30 MB each and 4 MB combined after optimization. Use a test Supabase project for initial checks. Storage URLs are public and the storefront may feature drafts in Dropping Soon.
+Check review messages before leaving the preview. Empty names use Product ID, empty or invalid prices use ₹999 and unknown conditions use Good. Unmatched brands and categories stay unassigned. Match by name and complete missing details in Products before publishing. Keep the catalog- slug unchanged for duplicate protection. Reimport skips existing rows even after editing. Missing photos are allowed. Broken links, inaccessible photos and invalid IDs require correction. Limit photos to JPEG/PNG/WebP, 30 MB each and 4 MB combined after optimization. Use a test Supabase project for initial checks. Use the matching storefront branch for direct delivery of protected photos.
 
 Run node --experimental-transform-types --test tests/*.mjs with Node 24.
+
+### Automatic drafts
+
+For private uploads use [Vercel catalog sync](automation/PRIVATE-BLOB.md). Both manual and scheduled catalog imports require private Vercel Blob in this version. The older direct-to-Supabase script uploads public images and must be disabled.

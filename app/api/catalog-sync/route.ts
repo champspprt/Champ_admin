@@ -1,0 +1,90 @@
+import { timingSafeEqual } from 'node:crypto'
+import { head } from '@vercel/blob'
+import { createClient } from '@supabase/supabase-js'
+import type { NextRequest } from 'next/server'
+import { z } from 'zod'
+import { columns, draft } from '@/lib/catalog'
+import { blobKey, chunk, filePattern, mediaUrl, receivePart } from '@/lib/catalog-media'
+
+export const maxDuration = 60
+export const runtime = 'nodejs'
+const reply = (body: object, status = 200) =>
+  Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
+const requestSchema = z.object({
+  action: z.enum(['check', 'finish']),
+  row: z.array(z.string().max(20000)).length(columns.length),
+  id: z.string().uuid(),
+  photos: z.array(z.string().regex(filePattern)).max(12).default([]),
+})
+const partSchema = z.object({
+  upload: z.string().uuid(),
+  part: z.number().int().min(0).max(9),
+  size: z.number().int().positive().max(10 * chunk),
+})
+
+export async function POST(req: NextRequest) {
+  const secret = process.env.CATALOG_SYNC_SECRET?.trim()
+  const actual = Buffer.from(req.headers.get('authorization') || '')
+  const expected = Buffer.from('Bearer ' + secret)
+  if (!secret || secret.length < 32 || actual.length !== expected.length ||
+    !timingSafeEqual(actual, expected)) return reply({ error: 'Check catalog sync secret.' }, 403)
+
+  const key = process.env.CATALOG_SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!key || !url || !(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID))
+    return reply({ error: 'Configure private Blob and the server Supabase key in Admin.' }, 503)
+  try {
+    const part = req.headers.get('x-acs-photo')
+    if (part) {
+      const { upload, part: index, size } = partSchema.parse(JSON.parse(part))
+      const photo = await receivePart(Buffer.from(await req.arrayBuffer()), upload, index, size)
+      return reply({ photo })
+    }
+    const { action, row, id, photos } = requestSchema.parse(await req.json())
+    const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+    const parsed = draft(row, [], [])
+    if (!parsed.validId || !row[1] || !parsed.files.length || parsed.files.length > 12 ||
+        parsed.issues.includes('Invalid image link')) return reply({ error: 'Check product ID and images.' }, 400)
+    const { data: existing, error } = await db.from('products')
+      .select('id,status,product_images(r2_key,sort_order)').eq('slug', parsed.product.slug).maybeSingle()
+    if (error) throw error
+    // Resume only this exact draft if a prior response was lost between the two inserts.
+    if (existing && (existing.id !== id || existing.status !== 'draft'))
+      return reply({ existing: true })
+    if (existing?.product_images?.length) {
+      const saved = existing.product_images
+      if (saved.length !== parsed.files.length ||
+        !saved.every((p: {r2_key: string; sort_order: number}) => p.r2_key === blobKey(photos[p.sort_order])))
+        return reply({ error: 'Image list changed. Review draft in Admin.' }, 409)
+      return reply({ confirmed: true })
+    }
+    const [brands, categories] = await Promise.all([
+      db.from('brands').select('id,name'), db.from('categories').select('id,name'),
+    ])
+    if (brands.error || categories.error) throw Error('Lookups unavailable')
+    const { product, issues } = draft(row, brands.data, categories.data)
+    if (action === 'check') return reply({ price: product.price, issues, ready: true })
+    if (photos.length !== parsed.files.length || new Set(photos).size !== photos.length)
+      return reply({ error: 'Missing private images.' }, 400)
+    for (const name of photos) {
+      const info = await head('catalog/' + name)
+      if (info.contentType !== 'image/webp' || !info.size) throw Error('Photo missing')
+    }
+    const records = photos.map((name, index) => ({
+      product_id: id, r2_key: blobKey(name), url: mediaUrl(req.nextUrl.origin, name),
+      sort_order: index, is_primary: index === 0,
+    }))
+    if (!existing) {
+      const result = await db.from('products').insert({ ...product, id })
+      if (result.error) throw result.error
+    }
+    const images = await db.from('product_images').insert(records).select('r2_key,sort_order')
+    if (images.error || images.data?.length !== photos.length ||
+      !images.data.every(p => records[p.sort_order]?.r2_key === p.r2_key)) throw Error('Check draft images')
+    return reply({ confirmed: true })
+  } catch (error) {
+    if (error instanceof z.ZodError || error instanceof SyntaxError)
+      return reply({ error: 'Check request and catalog values.' }, 400)
+    return reply({ error: 'Check private Blob, image format and Supabase. Retry this row.' }, 502)
+  }
+}

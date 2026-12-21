@@ -7,7 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import * as z from 'zod'
 import { type Product, type Category, type Brand } from '@/types'
 import { toast } from 'sonner'
-import Image from 'next/image'
+import Image from '@/components/CatalogImage'
 import Link from 'next/link'
 import { Check, ChevronDown, ImageIcon } from 'lucide-react'
 import ImageUploader from './ImageUploader'
@@ -210,7 +210,7 @@ export default function ProductForm({
             {status !== 'draft' && <label><input required type="checkbox"/> I checked the price and product details.</label>}
           </aside>
         )}
-        <ImageUploader images={images} onChange={setImages} onBusy={setUploading} />
+        <ImageUploader privateCatalog={initialData?.slug.startsWith('catalog-')} images={images} onChange={setImages} onBusy={setUploading} />
         <label>Product name
           <input required {...register('title')} placeholder="e.g. PUMA Jacket" />
           {errors.title && <small>{errors.title.message}</small>}

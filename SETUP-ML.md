@@ -34,3 +34,7 @@ Pending items ഉള്ള അതേ ഫോണിലും browser-ലും **Q
 **Quick upload** പേജിൽ admin login മാത്രം മതി. ഉടമ ആദ്യം **Owner settings** വഴി Drive ബന്ധിപ്പിക്കണം. Google അനുമതി ലഭിക്കാത്ത സമയത്ത് എടുത്ത ഫോട്ടോയും voice-ഉം അതേ ഉപകരണത്തിൽ കാത്തിരിക്കും. Browser data മായ്ക്കരുത്.
 
 **Saved to Drive & Sheets** എന്ന് കാണാൻ Drive-ൽ ഫയലുകളും **ACS Uploads**-ൽ അതേ Product ID ഉള്ള ഒരു row-യും സ്ഥിരീകരിക്കണം. Sheet എഴുതാൻ കഴിഞ്ഞില്ലെങ്കിൽ അതേ browser-ൽ **Retry** അമർത്തുക. Drive-ൽ നേരത്തേ എത്തിയ ഫയലുകൾ വീണ്ടും അയയ്ക്കാതെ പരിശോധിച്ച് ഉപയോഗിക്കും.
+
+## Catalog → Private Draft
+
+[Private Blob setup](automation/PRIVATE-BLOB.md) നോക്കുക. പഴയ public upload trigger നിർത്തുക. Catalog Sheet-ൽ [VercelCatalog.gs](automation/VercelCatalog.gs) ഉപയോഗിക്കുക. Admin project-ൽ മാത്രം Private Blob, CATALOG_SUPABASE_SECRET_KEY, CATALOG_SYNC_SECRET എന്നിവ വേണം. Customer site-ൽ ഈ keys ചേർക്കരുത്. രണ്ട് projects-ഉം ഒരേ Supabase database ഉപയോഗിക്കണം. മുമ്പത്തെ public photos മാറില്ല.

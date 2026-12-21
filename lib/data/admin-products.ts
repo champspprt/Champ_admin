@@ -1,3 +1,4 @@
+import { removeBlobKeys } from '@/lib/catalog-media'
 import { createAdminClient } from '@/lib/supabase/server'
 import { type Product, type ProductStatus } from '@/types'
 
@@ -122,28 +123,14 @@ export async function adminUpdateProduct(
 
   // If images are provided in the payload, synchronize the product_images table
   if (images !== undefined) {
-    // A. Fetch existing product images to compare and delete removed ones from storage
-    const { data: existingImages } = await supabase
+    const { data: existingImages, error: readError } = await supabase
       .from('product_images')
       .select('r2_key')
       .eq('product_id', id)
-
-    if (existingImages && existingImages.length > 0) {
-      const newKeys = new Set(images.map((img) => img.r2_key))
-      const keysToDelete = existingImages
-        .map((img: any) => img.r2_key)
-        .filter((key: any) => key && !newKeys.has(key))
-
-      if (keysToDelete.length > 0) {
-        const bucketName = process.env.SUPABASE_STORAGE_BUCKET || 'product-images'
-        const { error: storageDeleteError } = await supabase.storage
-          .from(bucketName)
-          .remove(keysToDelete)
-        if (storageDeleteError) {
-          console.error('Error deleting old product images from storage on update:', storageDeleteError)
-        }
-      }
-    }
+    if (readError) return { data: null, error: readError.message }
+    const newKeys = new Set(images.map(img => img.r2_key))
+    const removedKeys = (existingImages || []).map(img => img.r2_key as string)
+      .filter(key => key && !newKeys.has(key))
 
     // 1. Delete existing database references to images for this product
     const { error: deleteError } = await supabase
@@ -152,7 +139,7 @@ export async function adminUpdateProduct(
       .eq('product_id', id)
 
     if (deleteError) {
-      console.error('Error deleting old product images:', deleteError)
+      return { data: null, error: deleteError.message }
     }
 
     // 2. Insert the updated image rows
@@ -169,9 +156,10 @@ export async function adminUpdateProduct(
         .insert(imageRows)
 
       if (insertError) {
-        console.error('Error inserting new product images:', insertError)
+        return { data: null, error: insertError.message }
       }
     }
+    await cleanProductFiles(supabase, removedKeys)
   }
 
   return { data: data as Product, error: null }
@@ -192,20 +180,32 @@ export async function adminDeleteProduct(id: string): Promise<{ error: string | 
     console.error('Error fetching product images for deletion:', fetchError)
   }
 
-  // 2. Delete the actual media files from Storage
-  if (images && images.length > 0) {
-    const keys = images.map((img: any) => img.r2_key).filter(Boolean)
-    if (keys.length > 0) {
-      const bucketName = process.env.SUPABASE_STORAGE_BUCKET || 'product-images'
-      const { error: storageError } = await supabase.storage.from(bucketName).remove(keys)
-      if (storageError) {
-        console.error('Error deleting product images from storage:', storageError)
-      }
-    }
-  }
-
-  // 3. Delete the product database row (this cascades and deletes DB rows in product_images too)
   const { error } = await supabase.from('products').delete().eq('id', id)
   if (error) return { error: error.message }
+  await cleanProductFiles(supabase, (images || []).map(image => image.r2_key))
   return { error: null }
+}
+
+// Only clean up detached objects. Existing Supabase images keep their original storage provider.
+export async function cleanProductFiles(
+  db: Awaited<ReturnType<typeof createAdminClient>>,
+  keys: string[],
+) {
+  const candidates = [...new Set(keys.filter(Boolean))]
+  if (!candidates.length) return
+  try {
+    const { data, error } = await db.from('product_images').select('r2_key').in('r2_key', candidates)
+    if (error) throw error
+    const retained = new Set(data.map(row => row.r2_key))
+    const unused = candidates.filter(key => !retained.has(key))
+    await removeBlobKeys(unused)
+    const legacy = unused.filter(key => !key.startsWith('blob:'))
+    if (legacy.length) {
+      const result = await db.storage.from(process.env.SUPABASE_STORAGE_BUCKET || 'product-images')
+        .remove(legacy)
+      if (result.error) throw result.error
+    }
+  } catch {
+    console.warn('Review detached product image storage.')
+  }
 }

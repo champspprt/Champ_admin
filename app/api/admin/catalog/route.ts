@@ -1,3 +1,4 @@
+import { blobKey, mediaUrl, removeBlobKeys, savePhoto } from '@/lib/catalog-media'
 import { isAdminAuthenticated } from '@/lib/auth'
 import { createAdminClient } from '@/lib/supabase/server'
 import { columns, draft } from '@/lib/catalog'
@@ -23,7 +24,6 @@ export async function POST(request: Request) {
   const photos = form.getAll('photo')
   if (!validId || photos.length !== files.length || issues.includes('Invalid image link'))
     return Response.json({ error: 'Check ID and photos' }, { status: 400 })
-  const bucket = db.storage.from(process.env.SUPABASE_STORAGE_BUCKET || 'product-images')
   const paths: string[] = []
   let created: string | undefined
   try {
@@ -33,10 +33,7 @@ export async function POST(request: Request) {
     for (const file of photos) {
       if (!(file instanceof File) || !file.size || !/^image\/(jpeg|png|webp)$/.test(file.type))
         throw Error('Unsupported image')
-      const path = 'products/' + crypto.randomUUID() + '.' + file.type.slice(6)
-      const upload = await bucket.upload(path, file, { contentType: file.type })
-      if (upload.error) throw upload.error
-      paths.push(path)
+      paths.push(await savePhoto(Buffer.from(await file.arrayBuffer())))
     }
     const saved = await db.from('products').insert(product).select('id').single()
     if (saved.error) throw saved.error
@@ -45,8 +42,8 @@ export async function POST(request: Request) {
       const attached = await db.from('product_images').insert(
         paths.map((path, i) => ({
           product_id: created,
-          r2_key: path,
-          url: bucket.getPublicUrl(path).data.publicUrl,
+          r2_key: blobKey(path),
+          url: mediaUrl(new URL(request.url).origin, path),
           sort_order: i,
           is_primary: i === 0,
         })),
@@ -68,7 +65,7 @@ export async function POST(request: Request) {
           { status: 500 },
         )
     }
-    if (paths.length) await bucket.remove(paths)
+    if (paths.length) await removeBlobKeys(paths.map(blobKey))
     return Response.json(
       {
         error:

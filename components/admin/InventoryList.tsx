@@ -4,7 +4,7 @@ import { storefront } from '@/lib/storefront'
 
 import { useState } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
+import Image from '@/components/CatalogImage'
 import { Search, Plus, Trash2, Edit, ExternalLink, RefreshCw, X, CheckSquare, Square } from 'lucide-react'
 import { type ProductStatus, type Product, type Category, type Brand } from '@/types'
 import { toast } from 'sonner'

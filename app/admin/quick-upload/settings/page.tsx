@@ -1,7 +1,9 @@
 import { redirect } from 'next/navigation'
 import { isAdminAuthenticated } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { uploadOwner } from '@/lib/quick-upload/owner'
+import { cookies } from 'next/headers'
+import { uploadConfig } from '@/lib/quick-upload/config'
+import { googleCookie } from '@/lib/quick-upload/session'
 import OwnerSettings from '@/components/quick-upload/OwnerSettings'
 
 export default async function UploadSettingsPage() {
@@ -9,7 +11,14 @@ export default async function UploadSettingsPage() {
   const {
     data: { user },
   } = await (await createClient()).auth.getUser()
-  if (!uploadOwner() || user?.email?.trim().toLowerCase() !== uploadOwner())
-    redirect('/admin/quick-upload')
-  return <OwnerSettings clientId={process.env.GOOGLE_CLIENT_ID || ''} />
+  const { owner, deviceOnly, issue } = uploadConfig(process.env)
+  if (!owner || user?.email?.trim().toLowerCase() !== owner) redirect('/admin/quick-upload')
+  return (
+    <OwnerSettings
+      clientId={process.env.GOOGLE_CLIENT_ID?.trim() || ''}
+      deviceOnly={deviceOnly}
+      setupIssue={issue}
+      canReuse={(await cookies()).has(googleCookie)}
+    />
+  )
 }

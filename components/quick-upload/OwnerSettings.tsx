@@ -3,16 +3,20 @@
 import Script from 'next/script'
 import { useState, useEffect } from 'react'
 import { googleCode } from '@/lib/quick-upload/google'
-import { ownerDestination, disconnectOwner } from '@/lib/quick-upload/relay'
+import { ownerDestination, disconnectOwner, reuseConnection } from '@/lib/quick-upload/relay'
 import type { Destination } from '@/lib/quick-upload/queue'
 
-export default function OwnerSettings({ clientId }: { clientId: string }) {
+type Props = { clientId: string; deviceOnly: boolean; setupIssue: string; canReuse: boolean }
+
+export default function OwnerSettings({ clientId, deviceOnly, setupIssue, canReuse }: Props) {
   const [target, setTarget] = useState<Destination>()
-  const [busy, setBusy] = useState(true)
+  const [busy, setBusy] = useState(!setupIssue)
   const [problem, setProblem] = useState('')
   const [ready, setReady] = useState(false)
-
+  const [previous, setPrevious] = useState(canReuse)
+  const [checking, setChecking] = useState(0)
   useEffect(() => {
+    if (setupIssue) return
     let mounted = true
     ownerDestination()
       .then((value) => {
@@ -27,12 +31,16 @@ export default function OwnerSettings({ clientId }: { clientId: string }) {
     return () => {
       mounted = false
     }
-  }, [])
+  }, [setupIssue, checking])
 
-  async function change() {
+  async function change(reuse = false) {
     if (
       target &&
-      !confirm('Disconnect Drive for all admins? Existing Drive files will stay in place.')
+      !confirm(
+        deviceOnly
+          ? 'Disconnect this browser?'
+          : 'Disconnect Drive for all admins? Existing Drive files will stay in place.',
+      )
     )
       return
     setBusy(true)
@@ -40,9 +48,14 @@ export default function OwnerSettings({ clientId }: { clientId: string }) {
     try {
       if (target) {
         await disconnectOwner()
+        setPrevious(false)
         setTarget(undefined)
       } else {
-        setTarget(await ownerDestination(await googleCode(clientId)))
+        if (reuse) await reuseConnection()
+        else await ownerDestination(await googleCode(clientId))
+        setPrevious(false)
+        // Confirm the saved connection survives a new request before showing success.
+        setTarget(await ownerDestination())
       }
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Try again.')
@@ -57,45 +70,102 @@ export default function OwnerSettings({ clientId }: { clientId: string }) {
         ← Quick upload
       </a>
       <h1 className="text-3xl font-bold">Drive &amp; Sheets settings</h1>
-      <p>
-        Only the owner can manage this connection. All signed-in admins can upload to the connected
-        destination.
-      </p>
-      {problem && <p role="alert">{problem}</p>}
-      {target && (
-        <p className="break-all">
-          Automatic sync is on for {target.account}.{' '}
-          <a
-            className="underline"
-            href={'https://docs.google.com/spreadsheets/d/' + target.sheet + '/edit'}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Open spreadsheet
-          </a>
-        </p>
-      )}
-      {clientId && !target && (
-        <Script
-          src="https://accounts.google.com/gsi/client"
-          onReady={() => setReady(true)}
-          onError={() => setProblem('Google sign-in could not load. Reload settings to try again.')}
-        />
-      )}
-      {!clientId ? (
-        <p>Set GOOGLE_CLIENT_ID on this deployment.</p>
+      {setupIssue ? (
+        <p role="alert">{setupIssue}</p>
       ) : (
-        <button
-          className="quick-control w-full bg-foreground text-background"
-          disabled={busy || (!target && !ready)}
-          onClick={change}
-        >
-          {busy
-            ? 'Checking…'
-            : target
-              ? 'Disconnect for all admins'
-              : 'Connect Google for all admins'}
-        </button>
+        <>
+          <p className="text-sm">
+            {deviceOnly
+              ? 'Single-admin mode. Google access stays in this browser for up to 30 days or until admin logout. Set SUPABASE_SERVICE_ROLE_KEY to share a connection across devices.'
+              : 'Only the owner can manage the connection. All signed-in admins can upload to the selected Drive folder and spreadsheet.'}
+          </p>
+          {problem && (
+            <div className="rounded-xl border border-red-400 p-4 space-y-3">
+              <p role="alert">{problem}</p>
+              <button
+                className="underline text-sm"
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true)
+                  setProblem('')
+                  setChecking((n) => n + 1)
+                }}
+              >
+                Check again
+              </button>
+            </div>
+          )}
+          {target ? (
+            <div className="rounded-xl border border-border p-4 space-y-4">
+              <p className="break-all">Automatic sync is on for {target.account}.</p>
+              <p className="text-sm">
+                Google access, the private folder and the ACS Uploads headers are verified.
+              </p>
+              <div className="flex flex-wrap gap-4 text-sm">
+                <a
+                  className="underline"
+                  href={'https://drive.google.com/drive/folders/' + target.root}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open folder
+                </a>
+                <a
+                  className="underline"
+                  href={'https://docs.google.com/spreadsheets/d/' + target.sheet + '/edit'}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open spreadsheet
+                </a>
+              </div>
+              <a
+                className="quick-control w-full bg-foreground text-background"
+                href="/admin/quick-upload"
+              >
+                Resume queued uploads
+              </a>
+            </div>
+          ) : (
+            <>
+              <Script
+                src="https://accounts.google.com/gsi/client"
+                onReady={() => setReady(true)}
+                onError={() =>
+                  setProblem(
+                    'Google sign-in could not load. Open this site in Safari or Chrome and try again.',
+                  )
+                }
+              />
+              {previous && (
+                <button
+                  className="quick-control w-full bg-secondary"
+                  disabled={busy}
+                  onClick={() => change(true)}
+                >
+                  Use previous Google connection
+                </button>
+              )}
+            </>
+          )}
+          <button
+            className={
+              target ? 'underline text-sm' : 'quick-control w-full bg-foreground text-background'
+            }
+            disabled={busy || (!target && !ready)}
+            onClick={() => change()}
+          >
+            {busy
+              ? 'Checking…'
+              : target
+                ? deviceOnly
+                  ? 'Disconnect this browser'
+                  : 'Disconnect for all admins'
+                : deviceOnly
+                  ? 'Connect Google on this device'
+                  : 'Connect Google for all admins'}
+          </button>
+        </>
       )}
     </section>
   )

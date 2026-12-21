@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { uploadConfig } from '@/lib/quick-upload/config'
 import { isAdminAuthenticated } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { googleCookie, lifetime, open, seal } from '@/lib/quick-upload/session'
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest) {
     return res
   }
   if (action === 'disconnect') return clear()
-  if (process.env.ACS_UPLOAD_OWNER_EMAIL?.trim()) return reply({ error: 'Use owner uploads.' }, 403)
+  if (uploadConfig(process.env).owner) return reply({ error: 'Use owner uploads.' }, 403)
   const client_id = process.env.GOOGLE_CLIENT_ID
   const client_secret = process.env.GOOGLE_CLIENT_SECRET
   if (!client_id || !client_secret) return reply({ error: 'Configure the Google web client.' }, 503)

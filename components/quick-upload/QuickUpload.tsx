@@ -18,7 +18,7 @@ import { geminiPrompt } from '@/lib/quick-upload/handoff'
 import { openQueue, persist, queued, type Destination, type Job } from '@/lib/quick-upload/queue'
 
 type Props = {
-  shared: boolean
+  setupIssue: string
   canManage: boolean
   owner: string
 }
@@ -26,11 +26,12 @@ const explain = (e: unknown) => (e instanceof Error ? e.message : 'Please try ag
 const link = 'inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 text-xs'
 const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 
-export default function QuickUpload({ shared, canManage, owner }: Props) {
+export default function QuickUpload({ setupIssue, canManage, owner }: Props) {
+  const shared = !setupIssue
   const [db, setDb] = useState<IDBDatabase>()
   const [jobs, setJobs] = useState<Job[]>([])
   const [target, setTarget] = useState<Destination>()
-  const [unavailable, setUnavailable] = useState(false)
+  const [unavailable, setUnavailable] = useState('')
   const [problem, setProblem] = useState('')
   const [active, setActive] = useState('')
   const [online, setOnline] = useState(true)
@@ -80,11 +81,11 @@ export default function QuickUpload({ shared, canManage, owner }: Props) {
     ownerDestination()
       .then((destination) => {
         if (!current) return
-        setUnavailable(false)
+        setUnavailable('')
         setTarget(destination)
       })
-      .catch(() => {
-        if (current) setUnavailable(true)
+      .catch((error) => {
+        if (current) setUnavailable(explain(error))
       })
     return () => {
       current = false
@@ -143,15 +144,13 @@ export default function QuickUpload({ shared, canManage, owner }: Props) {
         const saved = await relaySync(target, item, checkpoint)
         await upsert(db, { code: item.code, created: item.created, photos: [], saved, target })
       } catch (e) {
-        const message =
-          e instanceof OwnerUnavailable
-            ? 'Drive & Sheets sync is unavailable. Retry once the owner restores access.'
-            : explain(e)
         if (e instanceof OwnerUnavailable) {
           setTarget(undefined)
-          setUnavailable(true)
+          setUnavailable(explain(e))
+          // Keep the media and reserved IDs ready for automatic resume after owner repair.
+          return
         }
-        const failed = { ...item, error: message }
+        const failed = { ...item, error: explain(e) }
         if (navigator.onLine) await upsert(db, failed)
         else setOnline(false)
       }
@@ -233,10 +232,7 @@ export default function QuickUpload({ shared, canManage, owner }: Props) {
               <h3 className="font-bold text-base">Drive &amp; Sheets</h3>
             </div>
             {!shared ? (
-              <p role="alert">
-                Upload setup is incomplete. Ask the site owner to set ACS_UPLOAD_OWNER_EMAIL. Items
-                stay on this device.
-              </p>
+              <p role="alert">{setupIssue} Items stay on this device.</p>
             ) : target ? (
               <>
                 <p>
@@ -268,15 +264,12 @@ export default function QuickUpload({ shared, canManage, owner }: Props) {
               <p>Offline · Uploads will resume when you reconnect.</p>
             ) : unavailable ? (
               <>
-                <p role="alert">
-                  Drive &amp; Sheets are unavailable. Uploads stay queued here until access is
-                  restored.
-                </p>
+                <p role="alert">{unavailable} Uploads stay queued on this device.</p>
                 <button
                   className={link}
                   disabled={!db}
                   onClick={() => {
-                    setUnavailable(false)
+                    setUnavailable('')
                     setCheck((n) => n + 1)
                   }}
                 >

@@ -29,6 +29,12 @@ async function call(data: object, bytes?: Blob): Promise<Result> {
   return result
 }
 
+export async function reuseConnection() {
+  const { target } = await call({ action: 'reuse' })
+  if (!target) throw Error('Could not verify the previous Google connection.')
+  return target
+}
+
 export async function ownerDestination(code?: string) {
   const { target } = await call(code ? { action: 'connect', code } : { action: 'status' })
   if (!target) throw Error('Check the upload owner’s Google connection.')

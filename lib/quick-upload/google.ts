@@ -164,12 +164,16 @@ export async function identity(token: string) {
 async function privateFile(token: string, id: string, mime: string) {
   if (!/^[\w-]+$/.test(id)) throw new Error('Invalid Google file ID.')
   const m = await json<Meta>(token, drive + '/files/' + id + '?fields=' + fields)
-  if (m.trashed || !m.ownedByMe || m.shared || m.mimeType !== mime) {
+  // Drive can normalize browser MIME aliases for JPEG, iPhone M4A and WAV uploads.
+  const sameType =
+    m.mimeType === mime || (Object.hasOwn(formats, mime) && formats[mime] === formats[m.mimeType])
+  if (m.trashed || !m.ownedByMe || m.shared || !sameType) {
     throw new Error('Choose an unshared folder and spreadsheet owned by this Google account.')
   }
   return m
 }
 
+export class DestinationError extends Error {}
 export class MissingDestination extends Error {}
 
 export function destinationKey(owner: string, account: string) {
@@ -202,7 +206,9 @@ async function defaultFile(token: string, folder: boolean, allowCreate: boolean,
     drive + '/files?fields=nextPageToken,incompleteSearch,files(id)&q=' + encodeURIComponent(query),
   )
   if (result.incompleteSearch || result.nextPageToken || result.files.length > 1)
-    throw new Error('Multiple destinations found. Choose one via Google Picker.')
+    throw new DestinationError(
+      'Multiple upload destinations found. Set ACS_UPLOAD_FOLDER_ID and ACS_UPLOAD_SHEET_ID to the original pair.',
+    )
   if (result.files[0]) return result.files[0].id
   if (!allowCreate)
     throw new MissingDestination(
@@ -311,6 +317,7 @@ export const formats: Record<string, string> = {
   'image/avif': 'avif',
   'audio/mp4': 'm4a',
   'audio/x-m4a': 'm4a',
+  'audio/m4a': 'm4a',
   'audio/mpeg': 'mp3',
   'audio/webm': 'webm',
   'audio/ogg': 'ogg',
@@ -433,7 +440,7 @@ async function recordUpload(
   const row = [code, main, extras.join('\n'), audio, 'NEW']
   const header = (await values(token, sheet, 'A1:E1'))[0]
   if (uploads.columns.some((name, i) => header?.[i] !== name))
-    throw new Error('Check the ACS Uploads headers before retrying.')
+    throw new DestinationError('Check the ACS Uploads headers before retrying.')
   const find = async () => {
     const positions = (await values(token, sheet, 'A:A')).flatMap((r, i) =>
       r[0] === code ? [i + 1] : [],
@@ -506,10 +513,40 @@ export function uploadName(type: string, index: number) {
 
 // Shared uploads only use an existing destination. Check it before granting any write.
 export async function checkDestination(token: string, { root, sheet }: Destination) {
-  await Promise.all([privateFile(token, root, folderMime), privateFile(token, sheet, sheetMime)])
-  const header = (await values(token, sheet, 'A1:E1'))[0]
+  async function check(id: string, mime: string, label: string) {
+    try {
+      await privateFile(token, id, mime)
+    } catch (e) {
+      if (e instanceof GoogleError && e.status === 404)
+        throw new DestinationError(
+          'Cannot find the upload ' +
+            label +
+            '. Check the ID and grant the original Google app access to this file.',
+        )
+      if (e instanceof GoogleError) throw e
+      if (e instanceof Error && e.message.includes('unshared'))
+        throw new DestinationError(
+          'The upload ' + label + ' must be private and owned by this Google account.',
+        )
+      throw e
+    }
+  }
+  await Promise.all([check(root, folderMime, 'folder'), check(sheet, sheetMime, 'spreadsheet')])
+  const header = (
+    await values(token, sheet, 'A1:E1').catch((e) => {
+      if (e instanceof GoogleError && e.status === 400)
+        throw new DestinationError(
+          'Check that the upload spreadsheet contains a tab named ACS Uploads.',
+        )
+      if (e instanceof GoogleError && e.status === 403)
+        throw new DestinationError(
+          'Sheets access denied. Check the Sheets API and spreadsheet permissions.',
+        )
+      throw e
+    })
+  )[0]
   if (uploads.columns.some((name, i) => header?.[i] !== name))
-    throw new Error('Check the ACS Uploads headers before retrying.')
+    throw new DestinationError('Check the ACS Uploads headers before retrying.')
 }
 
 export async function existingDestination(token: string, folder?: string, spreadsheet?: string) {
@@ -548,7 +585,8 @@ async function confirmed(
 
 export async function beginBatch(token: string, target: Destination, { code, ids, files }: Batch) {
   const [folder, ...media] = ids
-  await ensureFile(token, folder, target.root, code)
+  if (!(await confirmed(token, folder, target.root, code, folderMime)))
+    await ensureFile(token, folder, target.root, code)
   return Promise.all(
     files.map(async ({ type, size }, i) => {
       const name = uploadName(type, i)

@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
 
+export const ownerCookie = 'acs_owner_device'
 export const googleCookie = 'acs_upload_grant'
 export const lifetime = 30 * 24 * 3600
 

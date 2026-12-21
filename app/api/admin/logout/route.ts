@@ -1,4 +1,4 @@
-import { googleCookie } from '@/lib/quick-upload/session'
+import { googleCookie, ownerCookie } from '@/lib/quick-upload/session'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 
@@ -14,8 +14,9 @@ export async function POST() {
 
     const response = NextResponse.json({ success: true })
     response.cookies.delete(googleCookie)
+    response.cookies.delete(ownerCookie)
     return response
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || 'Internal Server Error' }, { status: 500 })
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : 'Internal Server Error' }, { status: 500 })
   }
 }

@@ -11,7 +11,8 @@ import {
   formats,
   reserveIds,
 } from '@/lib/quick-upload/google'
-import { ownerStore, SetupError, uploadOwner } from '@/lib/quick-upload/owner'
+import { uploadConfig } from '@/lib/quick-upload/config'
+import { ownerStore, SetupError } from '@/lib/quick-upload/owner'
 
 export const maxDuration = 60
 const reply = (data: object, status = 200) =>
@@ -30,6 +31,7 @@ const input = z.union([
   z.object({ action: z.literal('status') }),
   z.object({ action: z.literal('connect'), code: z.string().min(1).max(4096) }),
   z.object({ action: z.literal('disconnect') }),
+  z.object({ action: z.literal('reuse') }),
   z.object({
     action: z.enum(['reserve', 'begin', 'finish']),
     ids: z.array(id).min(2).max(14).optional(),
@@ -89,7 +91,14 @@ async function part(req: NextRequest, header: string, secret: string, binding: s
       ? !res.ok
       : res.status !== 308 || res.headers.get('range') !== 'bytes=0-' + (end - 1)
   )
-    return fail('Drive did not confirm this file. Retry the upload.', 502)
+    return fail(
+      'Drive did not confirm this ' +
+        (type.startsWith('audio/') ? 'voice note' : 'photo') +
+        ' (HTTP ' +
+        res.status +
+        '). Retry the upload.',
+      502,
+    )
   return reply({ ok: true })
 }
 
@@ -104,13 +113,15 @@ export async function POST(req: NextRequest) {
     data: { user },
   } = await (await createClient()).auth.getUser()
   if (!user) return fail('Admin session expired.', 403)
-  if (!uploadOwner()) return fail('Owner uploads are disabled.', 404)
+  const { owner, issue } = uploadConfig(process.env)
+  if (!owner || issue) return fail(issue || 'Owner setup is incomplete.', 503)
   try {
-    const store = await ownerStore(req.nextUrl.origin)
+    const store = await ownerStore(req.nextUrl.origin, user.id)
     const header = req.headers.get('x-acs-part')
     const data = header ? null : input.parse(await req.json())
-    if (data?.action === 'connect' || data?.action === 'disconnect') {
-      if (user.email?.trim().toLowerCase() !== uploadOwner()) return fail('Owner only.', 403)
+    if (data?.action === 'connect' || data?.action === 'reuse' || data?.action === 'disconnect') {
+      if (user.email?.trim().toLowerCase() !== owner) return fail('Owner only.', 403)
+      if (data.action === 'reuse') return reply({ target: await store.connect() })
       if (data.action === 'connect') return reply({ target: await store.connect(data.code) })
       await store.disconnect()
       return reply({ ok: true })

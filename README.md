@@ -18,7 +18,7 @@ The original inventory editor includes camera capture, multiple photos and cover
 
 [മലയാളത്തിൽ setup നിർദേശങ്ങൾ](SETUP-ML.md)
 
-For one Google connection across phones, see [owner setup](QUICK-UPLOAD.md#one-owner-connection-for-every-admin). Setting `ACS_UPLOAD_OWNER_EMAIL` enables this mode for Quick Upload only.
+For one Google connection across phones, see [owner setup](QUICK-UPLOAD.md#one-owner-connection-for-every-admin). A single allowlisted admin is the default upload owner. With multiple admins set `ACS_UPLOAD_OWNER_EMAIL` explicitly. Sharing the grant across devices requires the server service key.
 
 ## Catalog import
 

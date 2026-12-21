@@ -4,7 +4,7 @@ Open **Admin → Quick upload** at `/admin/quick-upload`. This captures inventor
 
 ## One owner connection for every admin
 
-Use the same HTTPS origin on every device. In the admin server environment set `ACS_UPLOAD_OWNER_EMAIL` to one allowlisted **admin login**. Only that admin can connect or disconnect the site's Google account. Also set `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Use a trusted admin deployment and keep secrets off the client. Review the other admin routes before enabling the service key since they also use it. Keep previews isolated.
+Use the same HTTPS origin on every device. A single distinct address in ADMIN_EMAIL is the default owner. For multiple admins set `ACS_UPLOAD_OWNER_EMAIL` to one allowlisted **admin login**. An explicit mismatch blocks setup. Only that admin can connect or disconnect the site's Google account. Also set `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Use a trusted admin deployment and keep secrets off the client. Review the other admin routes before enabling the service key since they also use it. Keep previews isolated.
 
 Use the existing Drive and Sheets APIs, web client, authorized JavaScript origin and `drive.file` consent described below. Pin the existing private folder and upload spreadsheet using both IDs below. Without IDs, connection looks for the unique app-created pair. It never creates replacement files or initializes tabs in this mode. The app needs existing access to both files. Check the five ACS Uploads headers. Never use the separate catalog spreadsheet here.
 
@@ -20,6 +20,12 @@ After **Automatic sync is on**, signed-in admins can queue photos and voice. The
 4. In Clients create a **Web application** OAuth client. In **Authorized JavaScript origins**, add the exact admin origin, such as `https://admin.example.com`, without a path or trailing slash. Add `http://localhost:3000` separately if developing locally. Set the matching GOOGLE_CLIENT_SECRET on the server.
 5. Put the OAuth **Client ID** in the new Vercel project's `GOOGLE_CLIENT_ID`. Keep it separate from the Supabase admin credentials. The OAuth client ID is visible in the browser by design.
 6. Redeploy after changing settings. Never share passwords, tokens or keys in chat.
+
+## Recovery on the original device
+
+If an earlier per-browser Google grant exists, the owner can explicitly select **Use previous Google connection**. The server checks the original admin, origin, OAuth client, token and destination before saving the connection. After connecting it reads back the saved grant, requests a fresh access token and checks the folder and sheet. Go back to **Resume queued uploads**. Never clear browser storage while uploads are pending.
+
+One allowlisted admin without a service key can choose **Connect Google on this device**. The encrypted HttpOnly cookie lasts up to 30 days, ends at admin logout, and works on that browser only. Google revocation or Testing expiry can end it earlier. Configure the service key and use shared owner setup for multiple devices. Both modes send media to Drive and verify the same five columns in Sheets.
 
 ## When uploads are pending
 

@@ -1,11 +1,13 @@
 import { redirect } from 'next/navigation'
 import { getAdminUser } from '@/lib/auth'
+import { scriptConfig } from '@/lib/quick-upload/script'
 import { uploadSettings } from '@/lib/quick-upload/settings'
 import OwnerSettings from '@/components/quick-upload/OwnerSettings'
 
 export default async function UploadSettingsPage() {
   const user = await getAdminUser()
   if (!user) redirect('/admin/login?next=upload-settings')
+  if (scriptConfig(process.env)) redirect('/admin/quick-upload')
   const { settings, issue } = await uploadSettings(user.email)
   if (settings) return <OwnerSettings {...settings} />
 

@@ -2,6 +2,12 @@
 
 Open **Admin → Quick upload** at `/admin/quick-upload`. This captures inventory for review. It does not create a shop listing, change a live product or publish an image. Use the existing Products editor to publish.
 
+## Apps Script uploads with admin login only
+
+Follow [the owner setup steps](apps-script/SETUP-ML.md) with [Code.gs](apps-script/Code.gs) in the private upload workbook. This is separate from the Products catalog automation. Only the authenticated Admin backend signs control requests to the owner-run web app. Keep anonymous access limited to the signed Web App endpoint and keep the workbook and folder owner-only. Never expose its secret or share editor access. Invalid requests can still consume Apps Script execution quota. Rotate a leaked key in Script Properties and Admin Production.
+
+Set ACS_SCRIPT_URL and ACS_SCRIPT_SECRET together in the Admin deployment. Setting either selects script mode and disables Google connect controls. A partial configuration blocks uploads. With neither set, existing OAuth mode is unchanged. The script reserves IDs, the phone persists them, and the server relays encrypted-ticket uploads to Drive in 3 MiB parts. No originals are stored in Vercel Blob. Leave the page open. Retry interrupted jobs on the same device. A destination mismatch or conflicting file stops the upload. An original upload with a different destination must be resolved separately. Only a verified folder, matching Drive files and one confirmed row produce a receipt. Retry after any lost acknowledgement before manually recreating products.
+
 ## One owner connection for every admin
 
 Use the same HTTPS origin on every device. A single distinct address in ADMIN_EMAIL is the default owner. For multiple admins set `ACS_UPLOAD_OWNER_EMAIL` to one allowlisted **admin login**. An explicit mismatch blocks setup. Only that admin can connect or disconnect the site's Google account. Also set `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Use a trusted admin deployment and keep secrets off the client. Review the other admin routes before enabling the service key since they also use it. Keep previews isolated.

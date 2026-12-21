@@ -95,11 +95,17 @@ function Photo({
   )
 }
 
-export default function Capture({ add }: { add: (photos: File[], voice?: File) => Promise<void> }) {
+type CaptureProps = {
+  add: (photos: File[], voice?: File) => Promise<void>
+  inTab?: string
+  onEdit: () => void
+}
+
+export default function Capture({ add, inTab, onEdit }: CaptureProps) {
   const [photos, setPhotos] = useState<File[]>([])
   const [voice, setVoice] = useState<File>()
   const audio = useFileUrl(voice)
-  const [mode, setMode] = useState<'idle' | 'starting' | 'recording' | 'stopping' | 'saving'>('idle')
+  const [mode, setMode] = useState<'idle' | 'starting' | 'recording' | 'stopping' | 'reading' | 'saving'>('idle')
   const [seconds, setSeconds] = useState(0)
   const [error, setError] = useState('')
   const camera = useRef<HTMLInputElement>(null)
@@ -125,16 +131,34 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
     return () => clearInterval(id)
   }, [mode])
 
-  function choose(input: HTMLInputElement, kind: 'image' | 'audio') {
+  async function choose(input: HTMLInputElement, kind: 'image' | 'audio') {
     const files = Array.from(input.files || [])
-    input.value = ''
     if (!files.length) return
+    setMode('reading')
     setError('')
-    if (!files.every((f) => validFile(f, kind)))
-      return setError('Choose a supported ' + kind + ' file up to 30 MB each.')
-    if (kind === 'audio') setVoice(files[0])
-    else if (photos.length + files.length > 12) setError('Choose up to 12 photos per product.')
-    else setPhotos((prev) => [...prev, ...files])
+    try {
+      if (!files.every((f) => validFile(f, kind)))
+        return setError('Choose a supported ' + kind + ' file up to 30 MB each.')
+      if (kind === 'image' && photos.length + files.length > 12)
+        return setError('Choose up to 12 photos per product.')
+      // Mobile pickers can revoke a temporary file when the input is cleared.
+      // Make an independent copy while the original selection is still active.
+      const copies: File[] = []
+      for (const file of files) {
+        const bytes = await file.arrayBuffer()
+        if (bytes.byteLength !== file.size) throw Error('Incomplete selection')
+        copies.push(new File([bytes], file.name, { type: file.type, lastModified: file.lastModified }))
+      }
+      if (kind === 'audio') setVoice(copies[0])
+      else setPhotos((prev) => [...prev, ...copies])
+    } catch {
+      setError(kind === 'image'
+        ? 'Could not read the photo. Save it to your phone and select it from Gallery.'
+        : 'Could not read the voice file. Download it to your phone and attach it again.')
+    } finally {
+      input.value = ''
+      setMode('idle')
+    }
   }
 
   async function record() {
@@ -194,8 +218,8 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
       setVoice(undefined)
       setPhotos([])
       setSeconds(0)
-    } catch {
-      setError('Could not save on this device. Check browser storage and retry.')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Upload interrupted. Keep this tab open and retry.')
     } finally {
       setMode('idle')
     }
@@ -203,7 +227,7 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
 
   return (
     <section className="space-y-5 min-w-0">
-      <fieldset disabled={mode === 'saving'} className="space-y-3 min-w-0">
+      <fieldset disabled={mode !== 'idle' || !!inTab} className="space-y-3 min-w-0">
         <legend className="w-full flex items-center justify-between font-bold text-base">
           Product photos{' '}
           <span className="text-xs text-foreground/60 font-medium">{photos.length} / 12</span>
@@ -280,7 +304,7 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
           <div className="flex gap-2 items-center">
             <audio src={audio} controls className="w-0 min-w-0 flex-1 h-11" />
             <button
-              disabled={mode !== 'idle'}
+              disabled={mode !== 'idle' || !!inTab}
               onClick={() => setVoice(undefined)}
               aria-label="Delete audio"
               className="p-3 text-red-500"
@@ -314,7 +338,7 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
           ) : (
             <button
               className="quick-control flex-1 bg-secondary"
-              disabled={mode !== 'idle'}
+              disabled={mode !== 'idle' || !!inTab}
               onClick={record}
             >
               <Mic size={18} />
@@ -323,7 +347,7 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
           )}
           <button
             className="quick-control border border-border px-4"
-            disabled={mode !== 'idle'}
+            disabled={mode !== 'idle' || !!inTab}
             onClick={() => sound.current?.click()}
           >
             <Paperclip size={17} />
@@ -334,6 +358,17 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
           Say the name, price and size in Malayalam or English.
         </p>
       </div>
+      {mode === 'reading' && <p role="status">Preparing files…</p>}
+      {inTab && (
+        <div className="space-y-2 text-sm" role="status">
+          <p>No offline copy. Keep this tab open until Drive and Sheets confirm {inTab}.</p>
+          {mode === 'idle' && (
+            <button type="button" className="underline" onClick={() => { setError(''); onEdit() }}>
+              Return to editing
+            </button>
+          )}
+        </div>
+      )}
       {error && (
         <p role="alert" className="text-sm text-red-500">
           {error}
@@ -345,10 +380,10 @@ export default function Capture({ add }: { add: (photos: File[], voice?: File) =
         className="lime-btn w-full !min-h-14 disabled:opacity-50"
       >
         {mode === 'saving' ? (
-          <LoaderCircle className="animate-spin" />
+          <><LoaderCircle className="animate-spin" />{inTab ? 'Uploading…' : 'Saving…'}</>
         ) : (
           <>
-            Next product <ArrowRight size={19} />
+            {inTab ? 'Retry upload' : 'Next product'} <ArrowRight size={19} />
           </>
         )}
       </button>

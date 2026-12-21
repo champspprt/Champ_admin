@@ -18,6 +18,34 @@ export async function adminGetAllProducts(): Promise<Product[]> {
   return data as Product[]
 }
 
+export interface DashboardProductRow {
+  id: string
+  title: string
+  slug: string
+  price: number
+  size: string | null
+  status: ProductStatus
+  created_at: string
+  sold_at: string | null
+  brand?: { name: string } | null
+  images?: Array<{ url: string; is_primary: boolean; sort_order: number }>
+}
+
+/** Lightweight query for the Dashboard — skips descriptions, categories & extra fields for faster TTFB. */
+export async function adminGetDashboardProducts(): Promise<DashboardProductRow[]> {
+  const supabase = await createAdminClient()
+  const { data, error } = await supabase
+    .from('products')
+    .select('id, title, slug, price, size, status, created_at, sold_at, brand:brands(name), images:product_images(url, is_primary, sort_order)')
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    console.error('adminGetDashboardProducts error:', error)
+    return []
+  }
+  return (data ?? []) as unknown as DashboardProductRow[]
+}
+
 export async function adminGetProductById(id: string): Promise<Product | null> {
   const supabase = await createAdminClient()
   const { data, error } = await supabase

@@ -13,21 +13,23 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import Capture from './Capture'
+import OwnerSettings, { type OwnerSettingsProps } from './OwnerSettings'
 import { OwnerUnavailable, ownerDestination, relaySync } from '@/lib/quick-upload/relay'
 import { geminiPrompt } from '@/lib/quick-upload/handoff'
 import { openQueue, persist, queued, type Destination, type Job } from '@/lib/quick-upload/queue'
 
 type Props = {
   setupIssue: string
-  canManage: boolean
+  settings: OwnerSettingsProps | null
   owner: string
 }
 const explain = (e: unknown) => (e instanceof Error ? e.message : 'Please try again.')
 const link = 'inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 text-xs'
 const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 
-export default function QuickUpload({ setupIssue, canManage, owner }: Props) {
-  const shared = !setupIssue
+export default function QuickUpload({ setupIssue, settings, owner }: Props) {
+  const [managing, setManaging] = useState(false)
+  const shared = !setupIssue && !managing
   const [db, setDb] = useState<IDBDatabase>()
   const [jobs, setJobs] = useState<Job[]>([])
   const [target, setTarget] = useState<Destination>()
@@ -227,62 +229,84 @@ export default function QuickUpload({ setupIssue, canManage, owner }: Props) {
         </div>
         <div className="space-y-4 min-w-0">
           <section className={panel + ' text-sm space-y-3'}>
-            <div className="flex items-center gap-2">
-              <Cloud size={19} />
-              <h3 className="font-bold text-base">Drive &amp; Sheets</h3>
-            </div>
-            {!shared ? (
-              <p role="alert">{setupIssue} Items stay on this device.</p>
-            ) : target ? (
-              <>
-                <p>
-                  Automatic sync is on. Next product saves photos and voice to Drive and adds one
-                  row to ACS Uploads.
-                </p>
-                <div className="flex gap-4">
-                  <a
-                    className={link}
-                    target="_blank"
-                    rel="noreferrer"
-                    href={'https://drive.google.com/drive/folders/' + target.root}
-                  >
-                    <FolderOpen size={15} />
-                    Folder
-                  </a>
-                  <a
-                    className={link}
-                    target="_blank"
-                    rel="noreferrer"
-                    href={'https://docs.google.com/spreadsheets/d/' + target.sheet + '/edit'}
-                  >
-                    <FileSpreadsheet size={15} />
-                    Spreadsheet
-                  </a>
-                </div>
-              </>
-            ) : !online ? (
-              <p>Offline · Uploads will resume when you reconnect.</p>
-            ) : unavailable ? (
-              <>
-                <p role="alert">{unavailable} Uploads stay queued on this device.</p>
-                <button
-                  className={link}
-                  disabled={!db}
-                  onClick={() => {
-                    setUnavailable('')
-                    setCheck((n) => n + 1)
-                  }}
-                >
-                  Retry connection
-                </button>
-              </>
+            {managing && settings ? (
+              <OwnerSettings
+                {...settings}
+                onClose={() => {
+                  setManaging(false)
+                  setCheck((n) => n + 1)
+                }}
+              />
             ) : (
-              <p role="status">Checking the upload folder and spreadsheet…</p>
-            )}
-            {canManage && (
-              <a href="/admin/quick-upload/settings" className={link}>
-                Owner settings
-              </a>
+              <>
+                <div className="flex items-center gap-2">
+                  <Cloud size={19} />
+                  <h3 className="font-bold text-base">Drive &amp; Sheets</h3>
+                </div>
+                {!shared ? (
+                  <p role="alert">{setupIssue} Items stay on this device.</p>
+                ) : target ? (
+                  <>
+                    <p>
+                      Automatic sync is on. Next product saves photos and voice to Drive and adds
+                      one row to ACS Uploads.
+                    </p>
+                    <div className="flex gap-4">
+                      <a
+                        className={link}
+                        target="_blank"
+                        rel="noreferrer"
+                        href={'https://drive.google.com/drive/folders/' + target.root}
+                      >
+                        <FolderOpen size={15} />
+                        Folder
+                      </a>
+                      <a
+                        className={link}
+                        target="_blank"
+                        rel="noreferrer"
+                        href={'https://docs.google.com/spreadsheets/d/' + target.sheet + '/edit'}
+                      >
+                        <FileSpreadsheet size={15} />
+                        Spreadsheet
+                      </a>
+                    </div>
+                  </>
+                ) : !online ? (
+                  <p>Offline · Uploads will resume when you reconnect.</p>
+                ) : unavailable ? (
+                  <>
+                    <p role="alert">{unavailable} Uploads stay queued on this device.</p>
+                    <button
+                      className="quick-control w-full bg-secondary"
+                      disabled={!db}
+                      onClick={() => {
+                        setUnavailable('')
+                        setCheck((n) => n + 1)
+                      }}
+                    >
+                      Retry connection
+                    </button>
+                  </>
+                ) : (
+                  <p role="status">Checking the upload folder and spreadsheet…</p>
+                )}
+                {settings && (
+                  <button
+                    type="button"
+                    className="quick-control w-full border border-border disabled:opacity-50"
+                    disabled={!!active}
+                    onClick={() => {
+                      if (running.current) return
+                      setTarget(undefined)
+                      setUnavailable('')
+                      setManaging(true)
+                    }}
+                  >
+                    Owner settings
+                  </button>
+                )}
+              </>
             )}
           </section>
           <section className={panel}>

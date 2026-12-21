@@ -1,0 +1,22 @@
+import 'server-only'
+import { cookies } from 'next/headers'
+import { uploadConfig } from './config'
+import { googleCookie } from './session'
+
+// Keep the direct page and the in-place controls on the same permission check.
+// The API also verifies the authenticated owner before any connection change.
+export async function uploadSettings(email?: string) {
+  const { owner, issue, deviceOnly } = uploadConfig(process.env)
+  if (!owner || owner !== email?.trim().toLowerCase()) {
+    return { issue, settings: null }
+  }
+  return {
+    issue,
+    settings: {
+      clientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',
+      deviceOnly,
+      setupIssue: issue,
+      canReuse: (await cookies()).has(googleCookie),
+    },
+  }
+}

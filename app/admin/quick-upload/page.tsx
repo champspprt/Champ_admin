@@ -1,21 +1,11 @@
 import { redirect } from 'next/navigation'
-import { isAdminAuthenticated } from '@/lib/auth'
-import { createClient } from '@/lib/supabase/server'
-import { uploadConfig } from '@/lib/quick-upload/config'
+import { getAdminUser } from '@/lib/auth'
+import { uploadSettings } from '@/lib/quick-upload/settings'
 import QuickUpload from '@/components/quick-upload/QuickUpload'
 
 export default async function QuickUploadPage() {
-  if (!(await isAdminAuthenticated())) redirect('/admin/login')
-  const {
-    data: { user },
-  } = await (await createClient()).auth.getUser()
+  const user = await getAdminUser()
   if (!user) redirect('/admin/login')
-  const { owner, issue } = uploadConfig(process.env)
-  return (
-    <QuickUpload
-      owner={user.id}
-      setupIssue={issue}
-      canManage={!!owner && user.email?.trim().toLowerCase() === owner}
-    />
-  )
+  const { settings, issue } = await uploadSettings(user.email)
+  return <QuickUpload owner={user.id} setupIssue={issue} settings={settings} />
 }

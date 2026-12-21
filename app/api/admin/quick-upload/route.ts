@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { isAdminAuthenticated } from '@/lib/auth'
-import { createClient } from '@/lib/supabase/server'
+import { getAdminUser } from '@/lib/auth'
 import { open, seal } from '@/lib/quick-upload/session'
 import { chunkSize } from '@/lib/quick-upload/relay'
 import {
@@ -103,15 +102,9 @@ async function part(req: NextRequest, header: string, secret: string, binding: s
 }
 
 export async function POST(req: NextRequest) {
-  if (
-    req.headers.get('origin') !== req.nextUrl.origin ||
-    req.headers.get('x-acs-upload') !== '1' ||
-    !(await isAdminAuthenticated())
-  )
+  if (req.headers.get('origin') !== req.nextUrl.origin || req.headers.get('x-acs-upload') !== '1')
     return fail('Sign in to ACS Admin again.', 403)
-  const {
-    data: { user },
-  } = await (await createClient()).auth.getUser()
+  const user = await getAdminUser()
   if (!user) return fail('Admin session expired.', 403)
   const { owner, issue } = uploadConfig(process.env)
   if (!owner || issue) return fail(issue || 'Owner setup is incomplete.', 503)

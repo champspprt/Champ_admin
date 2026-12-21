@@ -21,6 +21,10 @@
 
 ## പഴയ connection വീണ്ടെടുക്കാൻ
 
+**Google rejected the web client (invalid_client)** കണ്ടാൽ Google Auth Platform → Clients-ൽ നിലവിലെ Web client തുറക്കുക. അതിലെ Client ID-യും അതേ client-ന്റെ Secret-ഉം Vercel → Admin project → Environment Variables → Production-ൽ യഥാക്രമം `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` ആയി ചേർത്ത് Redeploy ചെയ്യുക. Secret കിട്ടുന്നില്ലെങ്കിൽ അതേ Web client-ൽ പുതിയ secret ഉണ്ടാക്കാം. ചാറ്റിൽ അയയ്ക്കരുത്.
+
+Single-admin mode-ൽ ഉടൻ അയയ്ക്കാൻ **Quick upload → Owner settings → Upload directly with Google** അമർത്തുക. പഴയ Drive account തിരഞ്ഞെടുത്ത് വിലാസം പരിശോധിച്ച് സമ്മതിക്കുക. ഈ സൗകര്യത്തിന് Google permission വേണം. Client Secret ആവശ്യമില്ല. താൽക്കാലിക അനുമതി ഈ tab-ൽ മാത്രമേ ഉപയോഗിക്കൂ. **0 pending** വരുംവരെ പേജ് അടയ്ക്കുകയോ refresh ചെയ്യുകയോ ചെയ്യരുത്.
+
 Pending items ഉള്ള അതേ ഫോണിലും browser-ലും **Quick upload → Drive & Sheets → Owner settings** അമർത്തുക. അതേ പേജിൽ settings തുറക്കും. ബട്ടൺ കാണുന്നില്ലെങ്കിൽ `/admin/quick-upload/settings` തുറന്ന് നിലവിലെ admin login-ന് അനുമതിയുണ്ടോ എന്ന് നോക്കുക. **Use previous Google connection** കാണുന്നുണ്ടെങ്കിൽ ആദ്യം അത് ഉപയോഗിക്കാം. പഴയ browser അനുമതി ഇപ്പോഴും സാധുവാണെങ്കിൽ വീണ്ടും Google login വേണ്ട. **Automatic sync is on** വന്നാൽ **Resume queued uploads** അമർത്തുക.
 
 ഒറ്റ admin മാത്രം ഉള്ളപ്പോൾ `SUPABASE_SERVICE_ROLE_KEY` നൽകിയിട്ടില്ലെങ്കിൽ **Connect Google on this device** ഉപയോഗിക്കാം. ആ browser-ൽ പരമാവധി 30 ദിവസം അല്ലെങ്കിൽ admin logout വരെ മാത്രമേ അനുമതി സൂക്ഷിക്കൂ. മറ്റു ഫോണിലും ഒരേ connection ലഭിക്കാൻ server key ആവശ്യമാണ്. രണ്ടു രീതിയിലും ഫോട്ടോയും voice-ഉം Drive-ലേക്കും അവയുടെ links Sheet-ലേക്കും പോകും.

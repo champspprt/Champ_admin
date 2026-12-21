@@ -10,8 +10,8 @@ type Result = {
   saved?: Receipt
   error?: string
 }
-async function call(data: object, bytes?: Blob): Promise<Result> {
-  const response = await fetch('/api/admin/quick-upload', {
+async function send(data: object, bytes?: Blob) {
+  return fetch('/api/admin/quick-upload', {
     method: 'POST',
     cache: 'no-store',
     signal: AbortSignal.timeout(65000),
@@ -22,6 +22,22 @@ async function call(data: object, bytes?: Blob): Promise<Result> {
     },
     body: bytes || JSON.stringify(data),
   })
+}
+
+async function call(data: object, bytes?: Blob): Promise<Result> {
+  let response: Response
+  try {
+    response = await send(data, bytes)
+  } catch {
+    // A dropped response may hide a completed write. Only repeat status reads.
+    if (!('action' in data && data.action === 'status'))
+      throw Error('No reply from ACS Admin. Check your connection and retry. Your queue is safe.')
+    try {
+      response = await send(data)
+    } catch {
+      throw new OwnerUnavailable('Could not reach ACS Admin to check Google access. Check your network and try again.')
+    }
+  }
   const result = await response.json().catch(() => null)
   if (response.status === 503 && result?.error) throw new OwnerUnavailable(result.error)
   if (!response.ok || !result || result.error)

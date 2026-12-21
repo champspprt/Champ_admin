@@ -9,10 +9,14 @@ import type { Destination } from '@/lib/quick-upload/queue'
 export type OwnerSettingsProps = {
   clientId: string
   deviceOnly: boolean
+  directIds?: { root?: string; sheet?: string }
   setupIssue: string
   canReuse: boolean
 }
-type Props = OwnerSettingsProps & { onClose?: () => void }
+type Props = OwnerSettingsProps & {
+  onClose?: () => void
+  onDirect?: () => Promise<void>
+}
 
 export default function OwnerSettings({
   clientId,
@@ -20,6 +24,7 @@ export default function OwnerSettings({
   setupIssue,
   canReuse,
   onClose,
+  onDirect,
 }: Props) {
   const [target, setTarget] = useState<Destination>()
   const [busy, setBusy] = useState(!setupIssue)
@@ -44,6 +49,21 @@ export default function OwnerSettings({
       mounted = false
     }
   }, [setupIssue, checking])
+
+  async function direct() {
+    if (!onDirect) return
+    setBusy(true)
+    setProblem('')
+    try {
+      await onDirect()
+    } catch (e) {
+      setProblem(e instanceof TypeError
+        ? 'This browser could not reach Google. Check your connection and try again.'
+        : e instanceof Error ? e.message : 'Could not start direct upload.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function change(reuse = false) {
     if (
@@ -104,7 +124,7 @@ export default function OwnerSettings({
         <>
           <p className="text-sm">
             {deviceOnly
-              ? 'Single-admin mode. Google access stays in this browser for up to 30 days or until admin logout. Set SUPABASE_SERVICE_ROLE_KEY to share a connection across devices.'
+              ? 'Single-admin mode. Connect Google on this device to remember access for up to 30 days or until admin logout.'
               : 'Only the owner can manage the connection. All signed-in admins can upload to the selected Drive folder and spreadsheet.'}
           </p>
           {problem && (
@@ -176,6 +196,27 @@ export default function OwnerSettings({
                   )
                 }
               />
+              {deviceOnly && onDirect && (
+                <div className="rounded-xl border border-border p-4 space-y-3">
+                  <p className="text-sm">
+                    For this tab only, use the Google account that owns the existing folder and
+                    sheet. Photos and voice go straight to Drive. No server client secret needed.
+                  </p>
+                  <button
+                    type="button"
+                    className="quick-control w-full bg-secondary"
+                    disabled={busy || !ready}
+                    onClick={direct}
+                  >
+                    Upload directly with Google
+                  </button>
+                </div>
+              )}
+              {deviceOnly && !onClose && (
+                <a href="/admin/quick-upload" className="block underline">
+                  For direct upload, open Quick upload → Owner settings
+                </a>
+              )}
               {previous && (
                 <button
                   className="quick-control w-full bg-secondary"

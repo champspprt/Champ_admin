@@ -29,6 +29,14 @@ If an earlier per-browser Google grant exists, the owner can explicitly select *
 
 One allowlisted admin without a service key can choose **Connect Google on this device**. The encrypted HttpOnly cookie lasts up to 30 days, ends at admin logout, and works on that browser only. Google revocation or Testing expiry can end it earlier. Configure the service key and use shared owner setup for multiple devices. Both modes send media to Drive and verify the same five columns in Sheets.
 
+### If Google rejects the web client
+
+An `invalid_client` response means Google rejected the server's OAuth client authentication. In Google Auth Platform → Clients open the web client for the production site. Set both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from that same client in the admin project's Vercel Production environment and redeploy. Check the exact HTTPS origin under Authorized JavaScript origins. If the original secret is unavailable, create another secret on that client. Do not share it in chat or set a public environment variable.
+
+For a single admin in device mode, **Quick upload → Owner settings → Upload directly with Google** uses a short-lived Google browser grant. Choose the original account and confirm the address before sending. This still requires a valid browser client ID, authorized origin and Google permission. It skips server token exchange. The token is held in memory and is lost on reload. Keep the tab open. **End direct upload and open settings** stops using that grant. For a long recording or large photo, a retry may restart the unfinished file.
+
+Direct mode checks the pinned folder and spreadsheet, or uses a previous destination from this queue. Only when neither is available does it look up the unique existing app-created pair. It never creates a replacement sheet. Both modes reuse reserved file IDs and verify the media and a single matching row before removing local media.
+
 ## When uploads are pending
 
 Only the designated owner can manage Google access at `/admin/quick-upload/settings`. Capture uses the admin login alone. If the connection is missing, files stay queued on their original device. The open page checks again when visible and once a minute while the connection is unavailable. Choose **Retry** on failed items once access is restored.

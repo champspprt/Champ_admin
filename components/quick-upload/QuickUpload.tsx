@@ -15,6 +15,7 @@ import { toast } from 'sonner'
 import Capture from './Capture'
 import OwnerSettings, { type OwnerSettingsProps } from './OwnerSettings'
 import { OwnerUnavailable, ownerDestination, relaySync } from '@/lib/quick-upload/relay'
+import { authorize, directDestination, GoogleError, syncJob } from '@/lib/quick-upload/google'
 import { geminiPrompt } from '@/lib/quick-upload/handoff'
 import { openQueue, persist, queued, type Destination, type Job } from '@/lib/quick-upload/queue'
 
@@ -33,6 +34,8 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   const [db, setDb] = useState<IDBDatabase>()
   const [jobs, setJobs] = useState<Job[]>([])
   const [target, setTarget] = useState<Destination>()
+  // Access stays in this tab only. Never include it in a job, receipt or storage.
+  const [directToken, setDirectToken] = useState('')
   const [unavailable, setUnavailable] = useState('')
   const [problem, setProblem] = useState('')
   const [active, setActive] = useState('')
@@ -108,6 +111,18 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     }
   }, [shared, unavailable, online, target])
 
+  async function startDirect() {
+    if (!settings?.deviceOnly || !settings.directIds || !db || running.current) return
+    const token = await authorize(settings.clientId)
+    const destination = await directDestination(token, settings.directIds, await queued(db))
+    if (!confirm('Upload to the existing Drive folder and ACS Uploads sheet for ' +
+        destination.account + ' from this tab?')) return
+    setDirectToken(token)
+    setTarget(destination)
+    setManaging(false)
+    setUnavailable('')
+  }
+
   async function add(photos: File[], voice?: File) {
     if (!db) throw new Error('Storage unavailable')
     const created = Date.now()
@@ -121,7 +136,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   }
 
   useEffect(() => {
-    if (!online || !db || !target || running.current || active) return
+    if (managing || !online || !db || !target || running.current || active) return
     const candidate = jobs.find((j) => !j.saved && !j.error)
     if (!candidate) return
     running.current = true
@@ -143,16 +158,29 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
           item = partial
           await upsert(db, partial)
         }
-        const saved = await relaySync(target, item, checkpoint)
+        const saved = directToken
+          ? await syncJob(directToken, target, item, checkpoint)
+          : await relaySync(target, item, checkpoint)
         await upsert(db, { code: item.code, created: item.created, photos: [], saved, target })
       } catch (e) {
+        if (directToken && e instanceof GoogleError && e.status === 401) {
+          setDirectToken('')
+          setTarget(undefined)
+          setUnavailable('Direct access expired. Open Owner settings to continue.')
+          return
+        }
         if (e instanceof OwnerUnavailable) {
           setTarget(undefined)
           setUnavailable(explain(e))
           // Keep the media and reserved IDs ready for automatic resume after owner repair.
           return
         }
-        const failed = { ...item, error: explain(e) }
+        const failed = {
+          ...item,
+          error: e instanceof TypeError && directToken
+            ? 'Could not reach Google. Check your connection, then retry this item.'
+            : explain(e),
+        }
         if (navigator.onLine) await upsert(db, failed)
         else setOnline(false)
       }
@@ -166,7 +194,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
         running.current = false
         setActive('')
       })
-  }, [jobs, db, active, target, online, owner, upsert])
+  }, [jobs, db, active, target, online, owner, upsert, directToken, managing])
 
   async function remove(item: Job) {
     if (
@@ -232,6 +260,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
             {managing && settings ? (
               <OwnerSettings
                 {...settings}
+                onDirect={settings.deviceOnly && settings.directIds && db ? startDirect : undefined}
                 onClose={() => {
                   setManaging(false)
                   setCheck((n) => n + 1)
@@ -248,8 +277,9 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                 ) : target ? (
                   <>
                     <p>
-                      Automatic sync is on. Next product saves photos and voice to Drive and adds
-                      one row to ACS Uploads.
+                      {directToken
+                        ? 'Direct upload is on for this tab. Keep it open until all items are saved.'
+                        : 'Automatic sync is on. Next product saves photos and voice to Drive and adds one row to ACS Uploads.'}
                     </p>
                     <div className="flex gap-4">
                       <a
@@ -298,12 +328,13 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                     disabled={!!active}
                     onClick={() => {
                       if (running.current) return
+                      setDirectToken('')
                       setTarget(undefined)
                       setUnavailable('')
                       setManaging(true)
                     }}
                   >
-                    Owner settings
+                    {directToken ? 'End direct upload and open settings' : 'Owner settings'}
                   </button>
                 )}
               </>

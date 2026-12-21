@@ -418,7 +418,7 @@ function sameDestination(a: Destination, b: Destination) {
 export async function directDestination(
   token: string,
   pins: { root?: string; sheet?: string },
-  jobs: Job[],
+  jobs: Pick<Job, 'target' | 'saved'>[],
 ) {
   const pending = jobs.filter((j) => !j.saved)
   const original = pending.find((j) => j.target)?.target ?? jobs.filter((j) => j.saved).at(-1)?.target

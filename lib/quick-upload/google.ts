@@ -372,7 +372,22 @@ async function ensureFile(token: string, id: string, parent: string, name: strin
   // Drive rejects a second create with an allocated ID, including retries after a lost response.
   try {
     if (!file) await json(token, drive + '/files', metadata)
-    else {
+    else if (file.size <= 5 * 1024 * 1024) {
+      // Small files can go in one request without a cross-origin Location header.
+      const boundary = 'acs-' + crypto.randomUUID()
+      const body = new Blob([
+        '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n',
+        JSON.stringify(metadata),
+        '\r\n--' + boundary + '\r\nContent-Type: ' + mimeType + '\r\n\r\n',
+        file,
+        '\r\n--' + boundary + '--\r\n',
+      ])
+      await request(token, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+        body,
+      })
+    } else {
       const location = await startTransfer(token, metadata, file.size)
       await request(token, location, {
         method: 'PUT',
@@ -394,36 +409,60 @@ async function ensureFile(token: string, id: string, parent: string, name: strin
   return 'https://drive.google.com/file/d/' + id + '/view'
 }
 
+function sameDestination(a: Destination, b: Destination) {
+  return a.account.toLowerCase() === b.account.toLowerCase() &&
+    a.root === b.root && a.sheet === b.sheet
+}
+
+// Never create a replacement folder or sheet when recovering the original queue.
+export async function directDestination(
+  token: string,
+  pins: { root?: string; sheet?: string },
+  jobs: Job[],
+) {
+  const pending = jobs.filter((j) => !j.saved)
+  const original = pending.find((j) => j.target)?.target ?? jobs.filter((j) => j.saved).at(-1)?.target
+  if (!!pins.root !== !!pins.sheet) throw Error('Check the configured folder and spreadsheet IDs.')
+  const target = await existingDestination(token, pins.root || original?.root, pins.sheet || original?.sheet)
+  if ((original && !sameDestination(original, target)) ||
+      pending.some((j) => j.target && !sameDestination(j.target, target))) {
+    throw Error('Choose the original Google account and upload destination for this queue.')
+  }
+  return target
+}
+
 export async function syncJob(
   token: string,
   target: Destination,
   job: Job,
   checkpoint: (job: Job) => Promise<void>,
 ): Promise<Receipt> {
-  const { root, sheet } = target
-  if (
-    job.target &&
-    (job.target.account !== target.account ||
-      job.target.root !== root ||
-      job.target.sheet !== sheet)
-  ) {
+  if (job.target && !sameDestination(job.target, target)) {
     throw new Error('Reconnect the original Drive account, folder and spreadsheet for this item.')
   }
-  await privateFile(token, root, folderMime)
-  await privateFile(token, sheet, sheetMime)
   const files = [...job.photos, ...(job.voice ? [job.voice] : [])]
-  const count = files.length + 1
-  if (!job.ids) {
-    job = { ...job, ids: await reserveIds(token, count), target }
-    await checkpoint(job)
-  }
-  const [folderId, ...ids] = job.ids!
-  await ensureFile(token, folderId, root, job.code)
-  const links: string[] = []
+  if (!job.photos.length || job.photos.length > 12 ||
+      job.photos.some((f) => !validFile(f, 'image')) || (job.voice && !validFile(job.voice, 'audio')))
+    throw Error('Check the queued photos and voice file.')
+  if (job.ids && !job.target) throw Error('Check the original destination for this upload.')
+  await checkDestination(token, target)
+  const ids = job.ids || (await reserveIds(token, files.length + 1))
+  if (ids.length !== files.length + 1 || new Set(ids).size !== ids.length ||
+      ids.some((id) => !/^[\w-]{1,200}$/.test(id))) throw Error('Invalid reserved Drive IDs.')
+  if (!job.ids) await checkpoint({ ...job, ids, target })
+  const [folder, ...media] = ids
+  if (!(await confirmed(token, folder, target.root, job.code, folderMime)))
+    await ensureFile(token, folder, target.root, job.code)
   for (const [i, file] of files.entries()) {
-    links.push(await ensureFile(token, ids[i], folderId, uploadName(mime(file), i), file))
+    const name = uploadName(mime(file), i)
+    if (!(await confirmed(token, media[i], folder, name, mime(file), file.size)))
+      await ensureFile(token, media[i], folder, name, file)
   }
-  return recordUpload(token, sheet, job.code, folderId, links, !!job.voice)
+  return finishBatch(token, target, {
+    ids,
+    code: job.code,
+    files: files.map((f) => ({ size: f.size, type: mime(f) })),
+  })
 }
 
 async function recordUpload(

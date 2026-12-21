@@ -130,7 +130,7 @@ export async function ownerStore(origin: string, adminId: string) {
         )
       if (grant.error === 'invalid_client')
         throw new SetupError(
-          'Google rejected the web client. Check GOOGLE_CLIENT_ID and its matching GOOGLE_CLIENT_SECRET.',
+          'Google rejected the web client (invalid_client). In Vercel Production, set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET from the same Google web client, then redeploy.',
         )
       if (grant.error === 'redirect_uri_mismatch')
         throw new SetupError('Check the web client authorized JavaScript origin for this site.')

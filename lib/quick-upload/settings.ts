@@ -15,6 +15,11 @@ export async function uploadSettings(email?: string) {
     settings: {
       clientId: process.env.GOOGLE_CLIENT_ID?.trim() || '',
       deviceOnly,
+      // Only the authenticated sole owner can use browser-based recovery.
+      directIds: deviceOnly && !issue ? {
+        root: process.env.ACS_UPLOAD_FOLDER_ID?.trim(),
+        sheet: process.env.ACS_UPLOAD_SHEET_ID?.trim(),
+      } : undefined,
       setupIssue: issue,
       canReuse: (await cookies()).has(googleCookie),
     },

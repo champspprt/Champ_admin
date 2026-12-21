@@ -29,3 +29,7 @@ Paste the Sheets URL, connect, preview, select rows and save drafts. The Product
 Check review messages before leaving the preview. Empty names use Product ID, empty or invalid prices use ₹999 and unknown conditions use Good. Unmatched brands and categories stay unassigned. Match by name and complete missing details in Products before publishing. Keep the catalog- slug unchanged for duplicate protection. Reimport skips existing rows even after editing. Missing photos are allowed. Broken links, inaccessible photos and invalid IDs require correction. Limit photos to JPEG/PNG/WebP, 30 MB each and 4 MB combined after optimization. Use a test Supabase project for initial checks. Storage URLs are public and the storefront may feature drafts in Dropping Soon.
 
 Run node --experimental-transform-types --test tests/*.mjs with Node 24.
+
+### Automatic drafts
+
+For unattended import every 15 minutes, see the [standalone catalog sync setup](automation/README.md). It runs independently of the manual preview above. Installation and Google authorization are required once by the owner.

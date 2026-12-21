@@ -34,3 +34,11 @@ Pending items ഉള്ള അതേ ഫോണിലും browser-ലും **Q
 **Quick upload** പേജിൽ admin login മാത്രം മതി. ഉടമ ആദ്യം **Owner settings** വഴി Drive ബന്ധിപ്പിക്കണം. Google അനുമതി ലഭിക്കാത്ത സമയത്ത് എടുത്ത ഫോട്ടോയും voice-ഉം അതേ ഉപകരണത്തിൽ കാത്തിരിക്കും. Browser data മായ്ക്കരുത്.
 
 **Saved to Drive & Sheets** എന്ന് കാണാൻ Drive-ൽ ഫയലുകളും **ACS Uploads**-ൽ അതേ Product ID ഉള്ള ഒരു row-യും സ്ഥിരീകരിക്കണം. Sheet എഴുതാൻ കഴിഞ്ഞില്ലെങ്കിൽ അതേ browser-ൽ **Retry** അമർത്തുക. Drive-ൽ നേരത്തേ എത്തിയ ഫയലുകൾ വീണ്ടും അയയ്ക്കാതെ പരിശോധിച്ച് ഉപയോഗിക്കും.
+
+## Catalog → Automatic Draft
+
+[Setup guide](automation/README.md) അനുസരിച്ച് പുതിയ private Apps Script project-ൽ [CatalogSync.gs](automation/CatalogSync.gs) ചേർക്കുക. Script properties-ൽ Supabase URL, ഈ ജോലിക്ക് മാത്രം സൃഷ്ടിച്ച server secret key, Catalog ID, Upload folder ID എന്നിവ നൽകണം. Secret ആർക്കും അയയ്ക്കരുത്. Project share ചെയ്യരുത്.
+
+ആദ്യം **previewCatalog** Run ചെയ്ത് Execution log പരിശോധിക്കുക. **installCatalogSync** Run ചെയ്താൽ ഇപ്പോഴും തുടർന്ന് ഏകദേശം 15 മിനിറ്റിലൊരിക്കലും പുതിയ Products പരിശോധിക്കും. ഓരോ തവണയും പരമാവധി അഞ്ച് പുതിയ items. വില ഇല്ലെങ്കിൽ താൽക്കാലികമായി ₹999 വരും. പഴയ ID വീണ്ടും import ചെയ്യില്ല. നിർത്താൻ **stopCatalogSync** Run ചെയ്യുക.
+
+Admin → Products → Draft-ൽ വിവരങ്ങൾ പരിശോധിച്ചശേഷം മാത്രം Available ആക്കുക. Draft-ലെ ചിത്രങ്ങൾ public storage-ലാണ്. സൈറ്റിലെ Dropping Soon ഭാഗത്ത് preview വരാം.

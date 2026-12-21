@@ -3,7 +3,7 @@ import type { Job } from './queue'
 export const flatLay =
   'Create a 3:4 top-down smartphone flat-lay of this exact garment centred over cool weathered grey concrete with fine hairline cracks and natural mottling. Soft diffused daylight and realistic contact shadows. Spread sleeves evenly or straighten legs. Close existing fasteners only where appropriate. Fill 70–75% of the frame with no cropping. Remove hangers, hands and racks. Preserve colours, details, logos, fabric, wear and defects exactly. Use any ACS reference only for floor and lighting.'
 
-export function geminiPrompt(job: Job) {
+export function geminiPrompt(job: Pick<Job, 'code' | 'target' | 'saved'>) {
   if (!job.saved || !job.target) throw new Error('Wait for Google sync.')
   const { main, extras, audio } = job.saved
   return [

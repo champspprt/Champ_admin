@@ -17,7 +17,7 @@ import OwnerSettings, { type OwnerSettingsProps } from './OwnerSettings'
 import { OwnerUnavailable, ownerDestination, relaySync } from '@/lib/quick-upload/relay'
 import { authorize, directDestination, GoogleError, syncJob } from '@/lib/quick-upload/google'
 import { geminiPrompt } from '@/lib/quick-upload/handoff'
-import { openQueue, persist, queued, type Destination, type Job } from '@/lib/quick-upload/queue'
+import { enqueue, openQueue, persist, queued, readJob, removeJob, type Destination, type Job, type QueueItem } from '@/lib/quick-upload/queue'
 
 type Props = {
   setupIssue: string
@@ -32,7 +32,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   const [managing, setManaging] = useState(false)
   const shared = !setupIssue && !managing
   const [db, setDb] = useState<IDBDatabase>()
-  const [jobs, setJobs] = useState<Job[]>([])
+  const [jobs, setJobs] = useState<QueueItem[]>([])
   const [target, setTarget] = useState<Destination>()
   // Access stays in this tab only. Never include it in a job, receipt or storage.
   const [directToken, setDirectToken] = useState('')
@@ -43,8 +43,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   const [prompt, setPrompt] = useState('')
   const running = useRef(false)
   const pending = jobs.filter((j) => !j.saved)
-  const upsert = useCallback(async (store: IDBDatabase, job: Job) => {
-    await persist(store, job)
+  const updateList = useCallback((job: QueueItem) => {
     setJobs((prev) =>
       [...prev.filter((j) => j.code !== job.code), job].sort((a, b) => a.created - b.created),
     )
@@ -57,7 +56,9 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     status()
     window.addEventListener('online', status)
     window.addEventListener('offline', status)
-    openQueue(owner)
+    openQueue(owner, () => {
+      if (!disposed) setProblem('Close other Quick Upload tabs to resume. Keep your browser data.')
+    })
       .then(async (store) => {
         if (disposed) {
           store.close()
@@ -66,11 +67,12 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
         connection = store
         const rows = await queued(store)
         if (!disposed) {
+          setProblem('')
           setJobs(rows)
           setDb(store)
         }
       })
-      .catch(() => setProblem('Enable browser storage to queue products on this device.'))
+      .catch((error) => setProblem(explain(error)))
     return () => {
       disposed = true
       window.removeEventListener('online', status)
@@ -131,7 +133,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
       created.toString(36).toUpperCase() +
       '-' +
       crypto.randomUUID().slice(0, 6).toUpperCase()
-    await upsert(db, { code, created, photos, voice, target })
+    updateList(await enqueue(db, { code, created, photos, voice, target }))
     toast.success('Queued on this device · ' + code)
   }
 
@@ -142,27 +144,28 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     running.current = true
     const run = async () => {
       setActive(candidate.code)
-      let item = candidate
+      let item: Job | undefined
       try {
-        const latest = (await queued(db)).find((j) => j.code === item.code)
+        const latest = await readJob(db, candidate.code)
         if (!latest || latest.saved) {
           setJobs((prev) =>
             latest
               ? prev.map((j) => (j.code === latest.code ? latest : j))
-              : prev.filter((j) => j.code !== item.code),
+              : prev.filter((j) => j.code !== candidate.code),
           )
           return
         }
         item = latest
         const checkpoint = async (partial: Job) => {
           item = partial
-          await upsert(db, partial)
+          updateList(await persist(db, partial))
         }
         const saved = directToken
           ? await syncJob(directToken, target, item, checkpoint)
           : await relaySync(target, item, checkpoint)
-        await upsert(db, { code: item.code, created: item.created, photos: [], saved, target })
+        updateList(await persist(db, { code: item.code, created: item.created, photos: [], saved, target }))
       } catch (e) {
+        if (!item) throw e
         if (directToken && e instanceof GoogleError && e.status === 401) {
           setDirectToken('')
           setTarget(undefined)
@@ -181,22 +184,25 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
             ? 'Could not reach Google. Check your connection, then retry this item.'
             : explain(e),
         }
-        if (navigator.onLine) await upsert(db, failed)
+        if (navigator.onLine) updateList(await persist(db, failed))
         else setOnline(false)
       }
     }
     const transfer = navigator.locks ? navigator.locks.request('acs-' + owner, run) : run()
     transfer
       .catch((e) => {
-        setProblem(explain(e))
+        // A failed local write must not cause an endless automatic retry.
+        setJobs(prev => prev.map(j => j.code === candidate.code
+          ? { ...j, error: 'Local storage error. Keep this item, free some space and retry. ' + explain(e) }
+          : j))
       })
       .finally(() => {
         running.current = false
         setActive('')
       })
-  }, [jobs, db, active, target, online, owner, upsert, directToken, managing])
+  }, [jobs, db, active, target, online, owner, updateList, directToken, managing])
 
-  async function remove(item: Job) {
+  async function remove(item: QueueItem) {
     if (
       !db ||
       active === item.code ||
@@ -208,14 +214,14 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     )
       return
     try {
-      await persist(db, item, true)
+      await removeJob(db, item.code)
       setJobs((prev) => prev.filter((j) => j.code !== item.code))
     } catch (e) {
       setProblem(explain(e))
     }
   }
 
-  async function copy(item: Job) {
+  async function copy(item: QueueItem) {
     const text = geminiPrompt(item)
     try {
       await navigator.clipboard.writeText(text)
@@ -384,7 +390,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                     <button
                       className={link}
                       onClick={() =>
-                        upsert(db, { ...j, error: undefined }).catch((e) => setProblem(explain(e)))
+                        updateList({ ...j, error: undefined })
                       }
                     >
                       <RotateCw size={14} />

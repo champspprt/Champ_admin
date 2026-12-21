@@ -434,7 +434,13 @@ async function recordUpload(
   const header = (await values(token, sheet, 'A1:E1'))[0]
   if (uploads.columns.some((name, i) => header?.[i] !== name))
     throw new Error('Check the ACS Uploads headers before retrying.')
-  const find = async () => (await values(token, sheet, 'A:A')).findIndex((r) => r[0] === code) + 1
+  const find = async () => {
+    const positions = (await values(token, sheet, 'A:A')).flatMap((r, i) =>
+      r[0] === code ? [i + 1] : [],
+    )
+    if (positions.length > 1) throw Error('Duplicate Product ID in ACS Uploads.')
+    return positions[0] || 0
+  }
   let position = await find()
   if (!position) {
     await json(
@@ -445,7 +451,7 @@ async function recordUpload(
     position = await find()
   }
   const actual = position ? (await values(token, sheet, 'A' + position + ':E' + position))[0] : null
-  if ([0, 1, 2, 3].some((i) => (actual?.[i] || '') !== row[i]))
+  if (!actual?.[4]?.trim() || [0, 1, 2, 3].some((i) => (actual?.[i] || '') !== row[i]))
     throw new Error('Check the existing Sheet row for ' + code + '.')
   return { main, extras, audio, folder }
 }
@@ -553,6 +559,8 @@ export async function beginBatch(token: string, target: Destination, { code, ids
   )
 }
 
+export class SheetConfirmationError extends Error {}
+
 export async function finishBatch(token: string, target: Destination, { code, ids, files }: Batch) {
   const [folder, ...media] = ids
   if (!(await confirmed(token, folder, target.root, code, folderMime)))
@@ -571,5 +579,9 @@ export async function finishBatch(token: string, target: Destination, { code, id
     folder,
     links,
     files.some((f) => f.type.startsWith('audio/')),
-  )
+  ).catch(() => {
+    throw new SheetConfirmationError(
+      'Drive files verified. Could not confirm one matching ACS Uploads row. Check the sheet and retry.',
+    )
+  })
 }

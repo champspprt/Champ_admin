@@ -157,11 +157,17 @@ test('a lost confirmation reuses Drive files and preserves a reviewed row', asyn
   assert.equal(rows.length, 1)
   files.audio = audio
   assert.deepEqual(await beginBatch('token', target, batch), [null, null])
-  await assert.rejects(finishBatch('token', target, batch), /Lost confirmation/)
+  await assert.rejects(finishBatch('token', target, batch), /Drive files verified/)
   rows[1][4] = 'REVIEWED'
   const saved = await finishBatch('token', target, batch)
   assert.equal(rows.length, 2)
   assert.deepEqual(rows[1], [code, saved.main, '', saved.audio, 'REVIEWED'])
+  rows[1][4] = ''
+  await assert.rejects(finishBatch('token', target, batch), /ACS Uploads row/)
+  rows[1][4] = 'REVIEWED'
+  rows.push([...rows[1]])
+  await assert.rejects(finishBatch('token', target, batch), /ACS Uploads row/)
+  rows.pop()
   photo.parents = ['other']
   await assert.rejects(finishBatch('token', target, batch), /conflict/)
 })

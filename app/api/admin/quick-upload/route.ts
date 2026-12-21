@@ -9,7 +9,9 @@ import {
   finishBatch,
   formats,
   reserveIds,
+  uploadName,
 } from '@/lib/quick-upload/google'
+import { callScript, scriptConfig, ScriptError } from '@/lib/quick-upload/script'
 import { uploadConfig } from '@/lib/quick-upload/config'
 import { ownerStore, SetupError } from '@/lib/quick-upload/owner'
 
@@ -101,17 +103,79 @@ async function part(req: NextRequest, header: string, secret: string, binding: s
   return reply({ ok: true })
 }
 
+type Upload = Extract<z.infer<typeof input>, { files: unknown }>
+
+function issueTickets(data: Upload, sessions: (string | null)[], secret: string, binding: string) {
+  return reply({
+    tickets: sessions.map((url, i) =>
+      url && seal(JSON.stringify(grant.parse({ ...data.files[i], url })), secret, binding, 3600),
+    ),
+  })
+}
+
+const targetSchema = z.object({ root: id, sheet: id, account: z.string().min(1) })
+
+async function scriptUpload(
+  req: NextRequest, userId: string, header: string | null, data: z.infer<typeof input> | null,
+  config: { url: string; secret: string; root?: string; sheet?: string },
+) {
+  const { secret, url, root, sheet } = config
+  const binding = JSON.stringify(['script-part', req.nextUrl.origin, userId, url, root, sheet])
+  if (!data) return part(req, header!, secret, binding)
+  const mismatch = (dest: { root: string; sheet: string }) =>
+    root && (dest.root !== root || dest.sheet !== sheet)
+  if (data.action === 'status') {
+    const { target } = z.object({ target: targetSchema }).parse(await callScript(url, secret, data))
+    if (mismatch(target)) return fail('Check the original upload folder and spreadsheet IDs.', 503)
+    return reply({ target })
+  }
+  if (!('files' in data)) return fail('Uploads use Apps Script. Reload Quick Upload.', 409)
+  if (mismatch(data)) return fail('This product belongs to a different upload destination.', 409)
+  const count = data.files.length + 1
+  if (data.action === 'reserve') {
+    const result = await callScript(url, secret, data)
+    return reply(z.object({ ids: z.array(id).length(count) }).parse(result))
+  }
+  const ids = data.ids
+  if (!ids || ids.length !== count || new Set(ids).size !== count)
+    return fail('Check the reserved Drive IDs.')
+  const result = await callScript(url, secret, {
+    ...data, files: data.files.map((f, i) => ({ ...f, name: uploadName(f.type, i) })),
+  })
+  if (data.action === 'begin') {
+    const { sessions } = z.object({
+      sessions: z.array(driveUrl.nullable()).length(data.files.length),
+    }).parse(result)
+    return issueTickets(data, sessions, secret, binding)
+  }
+  // Require confirmation for the exact reserved files, in order, before dropping local media.
+  const links = ids.slice(1).map(key => 'https://drive.google.com/file/d/' + key + '/view')
+  const audio = data.files.at(-1)?.type.startsWith('audio/') ? links.pop()! : ''
+  const [main, ...extras] = links
+  const folder = 'https://drive.google.com/drive/folders/' + ids[0]
+  const { saved } = z.object({ saved: z.object({
+    main: z.literal(main), folder: z.literal(folder), audio: z.literal(audio),
+    extras: z.array(z.string()).length(extras.length).refine(a => a.every((v, i) => v === extras[i])),
+  }) }).parse(result)
+  return reply({ saved })
+}
+
 export async function POST(req: NextRequest) {
   if (req.headers.get('origin') !== req.nextUrl.origin || req.headers.get('x-acs-upload') !== '1')
     return fail('Sign in to ACS Admin again.', 403)
   const user = await getAdminUser()
   if (!user) return fail('Admin session expired.', 403)
-  const { owner, issue } = uploadConfig(process.env)
-  if (!owner || issue) return fail(issue || 'Owner setup is incomplete.', 503)
+  const script = scriptConfig(process.env)
   try {
-    const store = await ownerStore(req.nextUrl.origin, user.id)
     const header = req.headers.get('x-acs-part')
     const data = header ? null : input.parse(await req.json())
+    if (script) {
+      if (script.issue) return fail(script.issue, 503)
+      return await scriptUpload(req, user.id, header, data, script)
+    }
+    const { owner, issue } = uploadConfig(process.env)
+    if (!owner || issue) return fail(issue || 'Owner setup is incomplete.', 503)
+    const store = await ownerStore(req.nextUrl.origin, user.id)
     if (data?.action === 'connect' || data?.action === 'reuse' || data?.action === 'disconnect') {
       if (user.email?.trim().toLowerCase() !== owner) return fail('Owner only.', 403)
       if (data.action === 'reuse') return reply({ target: await store.connect() })
@@ -135,20 +199,16 @@ export async function POST(req: NextRequest) {
     if (data.action === 'finish')
       return reply({ saved: await finishBatch(token, target, { ...data, ids }) })
     const sessions = await beginBatch(token, target, { ...data, ids })
-    return reply({
-      tickets: sessions.map(
-        (url, i) =>
-          url &&
-          seal(JSON.stringify(grant.parse({ ...data.files[i], url })), store.secret, binding, 3600),
-      ),
-    })
+    return issueTickets(data, sessions, store.secret, binding)
   } catch (error) {
+    if (error instanceof ScriptError) return fail(error.message, 502)
     if (error instanceof SheetConfirmationError) return fail(error.message, 502)
     if (error instanceof SetupError) return fail(error.message, 503)
     if (error instanceof z.ZodError || error instanceof SyntaxError)
       return fail('Check upload details, media types and sizes.')
     return fail(
-      'Google could not confirm the upload. Check the original files and row, then retry.',
+      script ? 'Check the Apps Script deployment and retry the upload.'
+        : 'Google could not confirm the upload. Check the original files and row, then retry.',
       502,
     )
   }

@@ -1,3 +1,4 @@
+// LEGACY PUBLIC IMAGES ONLY. For private catalog drafts use VercelCatalog.gs instead.
 // Standalone private Apps Script. Keep secrets in Project Settings > Script properties.
 // Set these two IDs or supply CATALOG_ID and UPLOAD_ROOT_ID as Script properties.
 const CATALOG_ID = ''

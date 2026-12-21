@@ -1,3 +1,4 @@
+import { cleanProductFiles } from '@/lib/data/admin-products'
 import { isAdminAuthenticated } from '@/lib/auth'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
@@ -58,6 +59,9 @@ export async function DELETE(request: Request) {
       )
     }
 
+    const { data: images, error: imageError } = await supabase
+      .from('product_images').select('r2_key').in('product_id', ids)
+    if (imageError) throw imageError
     const { error: deleteError } = await supabase
       .from('products')
       .delete()
@@ -68,6 +72,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ error: deleteError.message }, { status: 500 })
     }
 
+    await cleanProductFiles(supabase, images.map(row => row.r2_key).filter(key => key?.startsWith('blob:')))
     return NextResponse.json({ success: true, count: ids.length })
   } catch (err: any) {
     console.error('Bulk delete error:', err)

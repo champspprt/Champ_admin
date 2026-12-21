@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Upload, X, ArrowUp, ArrowDown, Camera, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import Image from 'next/image'
+import Image from '@/components/CatalogImage'
 import { optimizeImage } from '@/lib/image-optimizer'
 
 interface UploadedImage {
@@ -15,12 +15,13 @@ interface UploadedImage {
 }
 
 interface ImageUploaderProps {
+  privateCatalog?: boolean
   onBusy?: (busy: boolean) => void
   images: UploadedImage[]
   onChange: (images: UploadedImage[]) => void
 }
 
-export default function ImageUploader({ images, onChange, onBusy }: ImageUploaderProps) {
+export default function ImageUploader({ privateCatalog, images, onChange, onBusy }: ImageUploaderProps) {
   const [uploading, setUploading] = useState(false)
   const replaceIndex = useRef<number | null>(null)
   const replaceRef = useRef<HTMLInputElement>(null)
@@ -110,6 +111,13 @@ export default function ImageUploader({ images, onChange, onBusy }: ImageUploade
   }
 
   const processFile = async (file: File): Promise<UploadedImage> => {
+    if (privateCatalog) {
+      if (file.size > 4000000) throw Error('Use optimized mode for large catalog photos.')
+      const result = await fetch('/api/admin/catalog/photo', { method: 'POST', body: file })
+      if (!result.ok) throw Error('Private catalog upload failed. Check Blob storage.')
+      const image = await result.json()
+      return { ...image, sort_order: images.length, is_primary: !images.length }
+    }
     const signatureRes = await fetch('/api/admin/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

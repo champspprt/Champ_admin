@@ -1,3 +1,5 @@
+> Legacy instructions for public images. Use [private catalog sync](PRIVATE-BLOB.md) instead. Do not run both timers.
+
 # ACS Catalog → automatic drafts
 
 This optional standalone Google Apps Script checks the **Products** tab about every 15 minutes, even with the admin site closed. It uses the Apps Script owner's Drive access and a dedicated Supabase server key. No web app deployment, Vercel cron, Gemini, Google Cloud web client secret or shop changes are involved. The manual import screen remains available.

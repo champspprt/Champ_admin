@@ -46,7 +46,6 @@ export default function AdminSidebar({ children }: { children: React.ReactNode }
   const pathname = usePathname()
   const { theme, toggleTheme } = useTheme()
   const [collapsed, setCollapsed] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(false)
 
   const navContainerRef = useRef<HTMLDivElement>(null)
   const pillRef = useRef<HTMLDivElement>(null)
@@ -70,10 +69,6 @@ export default function AdminSidebar({ children }: { children: React.ReactNode }
   }, [pathname, collapsed])
 
   useEffect(() => {
-    setMoreOpen(false)
-  }, [pathname])
-
-  useEffect(() => {
     const timer = window.setTimeout(updatePill, 220)
     window.addEventListener('resize', updatePill)
     return () => {
@@ -81,8 +76,6 @@ export default function AdminSidebar({ children }: { children: React.ReactNode }
       window.removeEventListener('resize', updatePill)
     }
   }, [collapsed])
-
-  const moreActive = toolLinks.some((l) => isRouteActive(pathname, l.href))
 
   return (
     <div className="admin-ui min-h-dvh bg-background text-foreground">
@@ -251,6 +244,17 @@ export default function AdminSidebar({ children }: { children: React.ReactNode }
         </div>
       </div>
 
+      <MobileNavigation key={pathname} pathname={pathname} />
+    </div>
+  )
+}
+
+function MobileNavigation({ pathname }: { pathname: string }) {
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreActive = toolLinks.some((l) => isRouteActive(pathname, l.href))
+
+  return (
+    <>
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile navigation"
@@ -355,6 +359,6 @@ export default function AdminSidebar({ children }: { children: React.ReactNode }
           </div>
         </>
       )}
-    </div>
+    </>
   )
 }

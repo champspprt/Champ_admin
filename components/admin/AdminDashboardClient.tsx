@@ -1,9 +1,9 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import Link from 'next/link'
 import { CloudUpload, Plus } from 'lucide-react'
-import { toast } from 'sonner'
+import { useProductActions } from './useProductActions'
 import CatalogImage from '@/components/CatalogImage'
 import type { DashboardProductRow } from '@/lib/data/admin-products'
 import type { ProductStatus } from '@/types'
@@ -37,7 +37,7 @@ export default function AdminDashboardClient({
   waitlist,
   currencySymbol,
 }: AdminDashboardClientProps) {
-  const [products, setProducts] = useState<DashboardProductRow[]>(initialProducts)
+  const { products, pending, changeStatus } = useProductActions(initialProducts)
 
   const stats = useMemo(() => {
     const available = products.filter((p) => p.status === 'available')
@@ -52,26 +52,6 @@ export default function AdminDashboardClient({
 
   const recentProducts = useMemo(() => products.slice(0, 6), [products])
   const recentWaitlist = useMemo(() => waitlist.slice(0, 5), [waitlist])
-
-  const handleStatusChange = async (id: string, nextStatus: ProductStatus) => {
-    const previous = products.find((p) => p.id === id)
-    if (!previous || previous.status === nextStatus) return
-
-    setProducts((curr) => curr.map((p) => (p.id === id ? { ...p, status: nextStatus } : p)))
-
-    try {
-      const res = await fetch(`/api/admin/products/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
-      })
-      if (!res.ok) throw new Error('Update failed')
-      toast.success(`${previous.title} → ${nextStatus}`)
-    } catch {
-      setProducts((curr) => curr.map((p) => (p.id === id ? { ...p, status: previous.status } : p)))
-      toast.error('Could not update status')
-    }
-  }
 
   const kpis = [
     { label: 'Total items', value: stats.total.toLocaleString('en-IN'), dot: true },
@@ -203,7 +183,8 @@ export default function AdminDashboardClient({
                       name={`status-${product.id}`}
                       aria-label={`Status for ${product.title}`}
                       value={product.status}
-                      onChange={(e) => handleStatusChange(product.id, e.target.value as ProductStatus)}
+                      disabled={pending.has(product.id)}
+                      onChange={(e) => changeStatus(product, e.target.value as ProductStatus)}
                       className="acs-select shrink-0 w-auto"
                     >
                       {STATUS_OPTIONS.map((s) => (

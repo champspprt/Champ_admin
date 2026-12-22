@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useProductActions } from './useProductActions'
 import {
   Search,
   Trash2,
@@ -13,7 +13,6 @@ import {
   List,
   Check,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import Image from '@/components/CatalogImage'
 import { storefront } from '@/lib/storefront'
 import type { ProductStatus, Product, Category, Brand } from '@/types'
@@ -31,14 +30,11 @@ const FILTER_OPTIONS: StatusFilter[] = ['all', 'available', 'reserved', 'sold', 
 export default function InventoryList({
   initialProducts,
 }: InventoryListProps) {
-  const [products, setProducts] = useState<Product[]>(initialProducts)
+  const { products, pending, changeStatus, deleteProducts } = useProductActions(initialProducts)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid')
-  const [deletingId, setDeletingId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [bulkWorking, setBulkWorking] = useState(false)
-  const router = useRouter()
 
   const currencySymbol = process.env.NEXT_PUBLIC_CURRENCY_SYMBOL || '₹'
 
@@ -73,12 +69,14 @@ export default function InventoryList({
     })
   }, [products, search, statusFilter])
 
+  // Only visible, idle products can be selected or sent to a bulk endpoint.
+  const selectable = filteredProducts.filter((p) => !pending.has(p.id))
+  const selection = new Set(selectedIds)
+  const selected = selectable.filter((p) => selection.has(p.id))
+  const allSelected = selectable.length > 0 && selected.length === selectable.length
+
   const handleToggleSelectAll = () => {
-    if (selectedIds.length === filteredProducts.length) {
-      setSelectedIds([])
-    } else {
-      setSelectedIds(filteredProducts.map((p) => p.id))
-    }
+    setSelectedIds(allSelected ? [] : selectable.map((p) => p.id))
   }
 
   const handleToggleSelectOne = (id: string) => {
@@ -87,106 +85,14 @@ export default function InventoryList({
     )
   }
 
-  const handleStatusChange = async (product: Product, nextStatus: ProductStatus) => {
-    if (product.status === nextStatus) return
-    const prevStatus = product.status
-
-    setProducts((curr) =>
-      curr.map((p) => (p.id === product.id ? { ...p, status: nextStatus } : p))
-    )
-
-    try {
-      const response = await fetch(`/api/admin/products/${product.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextStatus }),
-      })
-      if (!response.ok) throw new Error()
-      toast.success(`${product.title} → ${nextStatus}`)
-    } catch {
-      setProducts((curr) =>
-        curr.map((p) => (p.id === product.id ? { ...p, status: prevStatus } : p))
-      )
-      toast.error('Could not update status')
-    }
+  const handleStatusChange = (product: Product, status: ProductStatus) => {
+    setSelectedIds((prev) => prev.filter((id) => id !== product.id))
+    void changeStatus(product, status)
   }
 
-  const handleBulkStatusChange = async (newStatus: ProductStatus) => {
-    if (selectedIds.length === 0) return
-    const ids = [...selectedIds]
-    const prevSnapshot = products
-
-    setBulkWorking(true)
-    setProducts((curr) =>
-      curr.map((p) => (ids.includes(p.id) ? { ...p, status: newStatus } : p))
-    )
+  const handleBulkStatusChange = (status: ProductStatus) => {
     setSelectedIds([])
-
-    try {
-      const res = await fetch('/api/admin/products/bulk', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids, status: newStatus }),
-      })
-      if (!res.ok) {
-        const errData = await res.json()
-        throw new Error(errData.error || 'Failed to update selected items')
-      }
-      toast.success(`Updated ${ids.length} → ${newStatus}`)
-    } catch (err) {
-      setProducts(prevSnapshot)
-      toast.error(err instanceof Error ? err.message : 'Failed to update items')
-    } finally {
-      setBulkWorking(false)
-    }
-  }
-
-  const handleBulkDelete = async () => {
-    if (selectedIds.length === 0) return
-    if (!confirm(`Delete ${selectedIds.length} selected drops?`)) return
-
-    const ids = [...selectedIds]
-    setBulkWorking(true)
-    try {
-      const res = await fetch('/api/admin/products/bulk', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids }),
-      })
-      if (!res.ok) {
-        const errData = await res.json()
-        throw new Error(errData.error || 'Failed to delete selected items')
-      }
-      setProducts((prev) => prev.filter((p) => !ids.includes(p.id)))
-      setSelectedIds([])
-      toast.success(`Deleted ${ids.length} drops`)
-      router.refresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to delete items')
-    } finally {
-      setBulkWorking(false)
-    }
-  }
-
-  const handleDelete = async (id: string, title: string) => {
-    if (!confirm(`Delete "${title}"?`)) return
-
-    setDeletingId(id)
-    try {
-      const res = await fetch(`/api/admin/products/${id}`, { method: 'DELETE' })
-      if (!res.ok) {
-        const errData = await res.json()
-        throw new Error(errData.error || 'Failed to delete product')
-      }
-      setProducts((prev) => prev.filter((p) => p.id !== id))
-      setSelectedIds((prev) => prev.filter((i) => i !== id))
-      toast.success(`Deleted "${title}"`)
-      router.refresh()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to delete product')
-    } finally {
-      setDeletingId(null)
-    }
+    void changeStatus(selected, status)
   }
 
   const getPrimaryImage = (product: Product) =>
@@ -237,7 +143,10 @@ export default function InventoryList({
             name="product-search"
             aria-label="Search drops"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSelectedIds([])
+              setSearch(e.target.value)
+            }}
             placeholder="Search..."
             className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-card text-[13px] placeholder:text-muted-foreground outline-none focus:border-foreground/35 transition-colors"
           />
@@ -250,7 +159,10 @@ export default function InventoryList({
               <button
                 key={status}
                 type="button"
-                onClick={() => setStatusFilter(status)}
+                onClick={() => {
+                  setSelectedIds([])
+                  setStatusFilter(status)
+                }}
                 className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-medium capitalize whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-foreground text-background'
@@ -276,6 +188,7 @@ export default function InventoryList({
             <button
               type="button"
               onClick={() => {
+                setSelectedIds([])
                 setSearch('')
                 setStatusFilter('all')
               }}
@@ -289,7 +202,7 @@ export default function InventoryList({
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
           {filteredProducts.map((product) => {
             const img = getPrimaryImage(product)
-            const isSelected = selectedIds.includes(product.id)
+            const isSelected = !pending.has(product.id) && selection.has(product.id)
             return (
               <article key={product.id} className="group min-w-0 flex flex-col gap-2">
                 <div
@@ -320,6 +233,8 @@ export default function InventoryList({
                   {/* Hidden until hover or selected for ultra-clean lookbook photos */}
                   <button
                     type="button"
+                    disabled={pending.has(product.id)}
+                    aria-pressed={isSelected}
                     onClick={() => handleToggleSelectOne(product.id)}
                     aria-label={`Select ${product.title}`}
                     className={`absolute top-2 left-2 w-6 h-6 rounded-md border grid place-items-center transition-opacity ${
@@ -356,6 +271,7 @@ export default function InventoryList({
                     id={`grid-status-${product.id}`}
                     name={`status-${product.id}`}
                     aria-label={`Status for ${product.title}`}
+                    disabled={pending.has(product.id)}
                     value={product.status}
                     onChange={(e) => handleStatusChange(product, e.target.value as ProductStatus)}
                     className="acs-select w-full sm:w-auto"
@@ -381,10 +297,8 @@ export default function InventoryList({
                     <input
                       type="checkbox"
                       aria-label="Select all drops"
-                      checked={
-                        selectedIds.length === filteredProducts.length &&
-                        filteredProducts.length > 0
-                      }
+                      checked={allSelected}
+                      disabled={!selectable.length}
                       onChange={handleToggleSelectAll}
                       className="accent-foreground h-3.5 w-3.5 cursor-pointer"
                     />
@@ -399,7 +313,7 @@ export default function InventoryList({
               <tbody className="divide-y divide-border text-[13px]">
                 {filteredProducts.map((product) => {
                   const img = getPrimaryImage(product)
-                  const isSelected = selectedIds.includes(product.id)
+                  const isSelected = !pending.has(product.id) && selection.has(product.id)
                   return (
                     <tr
                       key={product.id}
@@ -409,6 +323,7 @@ export default function InventoryList({
                         <input
                           type="checkbox"
                           aria-label={`Select ${product.title}`}
+                          disabled={pending.has(product.id)}
                           checked={isSelected}
                           onChange={() => handleToggleSelectOne(product.id)}
                           className="accent-foreground h-3.5 w-3.5 cursor-pointer"
@@ -440,6 +355,7 @@ export default function InventoryList({
                           id={`tbl-status-${product.id}`}
                           name={`status-${product.id}`}
                           aria-label={`Status for ${product.title}`}
+                          disabled={pending.has(product.id)}
                           value={product.status}
                           onChange={(e) => handleStatusChange(product, e.target.value as ProductStatus)}
                           className="acs-select"
@@ -473,8 +389,8 @@ export default function InventoryList({
                           </Link>
                           <button
                             type="button"
-                            onClick={() => handleDelete(product.id, product.title)}
-                            disabled={deletingId === product.id}
+                            onClick={() => deleteProducts(product)}
+                            disabled={pending.has(product.id)}
                             className="w-7 h-7 rounded-md grid place-items-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-50"
                             title="Delete drop"
                           >
@@ -495,18 +411,19 @@ export default function InventoryList({
       <div
         role="region"
         aria-label="Bulk actions"
+        inert={!selected.length}
         className={`fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-foreground text-background shadow-lg max-w-[calc(100vw-24px)] overflow-x-auto transition-all duration-200 ease-[var(--ease-out)] ${
-          selectedIds.length > 0
+          selected.length > 0
             ? 'bottom-[max(76px,calc(env(safe-area-inset-bottom)+68px))] lg:bottom-5 opacity-100 translate-y-0 pointer-events-auto'
             : 'bottom-0 opacity-0 translate-y-20 pointer-events-none'
         }`}
       >
         <span className="shrink-0 px-2 py-0.5 rounded-md bg-[#cdf950] text-[#0f120e] text-[11.5px] font-semibold">
-          {selectedIds.length}
+          {selected.length}
         </span>
         <button
           type="button"
-          disabled={bulkWorking}
+          disabled={!selected.length}
           onClick={() => handleBulkStatusChange('available')}
           className="shrink-0 h-7 px-2.5 rounded-md hover:bg-background/15 text-[12px] font-medium transition-colors"
         >
@@ -514,7 +431,7 @@ export default function InventoryList({
         </button>
         <button
           type="button"
-          disabled={bulkWorking}
+          disabled={!selected.length}
           onClick={() => handleBulkStatusChange('reserved')}
           className="shrink-0 h-7 px-2.5 rounded-md hover:bg-background/15 text-[12px] font-medium transition-colors"
         >
@@ -522,7 +439,7 @@ export default function InventoryList({
         </button>
         <button
           type="button"
-          disabled={bulkWorking}
+          disabled={!selected.length}
           onClick={() => handleBulkStatusChange('sold')}
           className="shrink-0 h-7 px-2.5 rounded-md hover:bg-background/15 text-[12px] font-medium transition-colors"
         >
@@ -530,8 +447,8 @@ export default function InventoryList({
         </button>
         <button
           type="button"
-          disabled={bulkWorking}
-          onClick={handleBulkDelete}
+          disabled={!selected.length}
+          onClick={() => deleteProducts(selected)}
           className="shrink-0 h-7 px-2.5 rounded-md hover:bg-red-500/80 text-[12px] font-medium transition-colors"
         >
           Delete

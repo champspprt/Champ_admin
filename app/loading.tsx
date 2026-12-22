@@ -1,11 +1,16 @@
 export default function Loading() {
   return (
-    <div className="flex min-h-[60vh] w-full items-center justify-center">
-      <div className="space-y-4 text-center">
-        <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-foreground/20 border-t-foreground" />
-        <p className="text-[10px] uppercase tracking-widest font-bold text-foreground/45">
-          Loading
-        </p>
+    <div className="space-y-6 py-1 acs-view-enter">
+      <div className="h-8 w-36 rounded-lg bg-secondary animate-pulse" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="h-24 rounded-xl bg-secondary/70 animate-pulse" />
+        <div className="h-24 rounded-xl bg-secondary/70 animate-pulse" />
+        <div className="h-24 rounded-xl bg-secondary/70 animate-pulse" />
+        <div className="h-24 rounded-xl bg-secondary/70 animate-pulse" />
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-4">
+        <div className="h-72 rounded-xl bg-secondary/50 animate-pulse" />
+        <div className="h-72 rounded-xl bg-secondary/50 animate-pulse" />
       </div>
     </div>
   )

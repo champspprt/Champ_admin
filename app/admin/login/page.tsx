@@ -22,7 +22,7 @@ export default function LoginPage() {
       const res = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password }),
       })
 
       if (!res.ok) {
@@ -30,7 +30,7 @@ export default function LoginPage() {
         throw new Error(errData.error || 'Authentication failed')
       }
 
-      toast.success('Authenticated successfully')
+      toast.success('Signed in')
       const next = new URLSearchParams(window.location.search).get('next')
       router.replace(next === 'upload-settings' ? '/admin/quick-upload/settings' : '/admin')
       router.refresh()
@@ -42,52 +42,55 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex-1 flex items-center justify-center min-h-[75vh] px-4">
-      <div className="w-full max-w-md border border-border/40 bg-secondary/10 p-8 rounded-md shadow-2xl backdrop-blur-md space-y-8">
-        <div className="text-center space-y-2">
-          <h1 className="text-2xl font-black tracking-widest uppercase text-foreground">
-            Admin Access
-          </h1>
-          <p className="text-[10px] uppercase font-bold tracking-widest text-foreground/45">
-            Production Portal
-          </p>
+    <div className="flex-1 flex items-center justify-center min-h-dvh px-4 py-12">
+      <div className="w-full max-w-xs space-y-7 acs-view-enter">
+        <div className="space-y-3 text-center">
+          <div className="mx-auto w-10 h-10 rounded-xl bg-[#cdf950] text-[#0f120e] grid place-items-center font-display font-bold text-xs tracking-tighter">
+            ACS
+          </div>
+          <div>
+            <h1 className="font-display text-xl font-semibold tracking-tight">Champ Admin</h1>
+            <p className="text-xs text-muted-foreground mt-1">Sign in to continue</p>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           <div className="space-y-1.5">
-            <label className="text-[9px] font-bold uppercase tracking-wider text-foreground/60">
-              Email Address
+            <label htmlFor="admin-email" className="text-xs font-medium text-muted-foreground">
+              Email
             </label>
             <input
+              id="admin-email"
+              name="email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="admin@example.com"
-              className="w-full bg-secondary/30 border border-border/30 px-3 py-2.5 text-xs text-foreground placeholder:text-foreground/35 outline-none focus:border-foreground/40 transition-all rounded-sm"
+              className="w-full h-10 rounded-lg bg-card border border-border px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-foreground/40 transition-colors"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[9px] font-bold uppercase tracking-wider text-foreground/60">
+            <label htmlFor="admin-password" className="text-xs font-medium text-muted-foreground">
               Password
             </label>
             <input
+              id="admin-password"
+              name="password"
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full bg-secondary/30 border border-border/30 px-3 py-2.5 text-xs text-foreground placeholder:text-foreground/35 outline-none focus:border-foreground/40 transition-all rounded-sm"
+              className="w-full h-10 rounded-lg bg-card border border-border px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-foreground/40 transition-colors"
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-foreground text-background text-xs font-bold uppercase tracking-widest py-3 flex items-center justify-center gap-2 hover:bg-foreground/80 transition-colors rounded-sm disabled:opacity-50"
-          >
-            {loading ? 'Authenticating...' : 'Enter Dashboard'}
+          <button type="submit" disabled={loading} className="lime-btn w-full min-h-[40px] mt-1 disabled:opacity-55">
+            {loading ? 'Signing in...' : 'Sign in'}
           </button>
         </form>
       </div>

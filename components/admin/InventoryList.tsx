@@ -1,14 +1,22 @@
 'use client'
 
-import { storefront } from '@/lib/storefront'
-
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import Image from '@/components/CatalogImage'
-import { Search, Plus, Trash2, Edit, ExternalLink, RefreshCw, X, CheckSquare, Square } from 'lucide-react'
-import { type ProductStatus, type Product, type Category, type Brand } from '@/types'
-import { toast } from 'sonner'
 import { useRouter } from 'next/navigation'
+import {
+  Search,
+  Trash2,
+  Edit,
+  ExternalLink,
+  X,
+  LayoutGrid,
+  List,
+  Check,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import Image from '@/components/CatalogImage'
+import { storefront } from '@/lib/storefront'
+import type { ProductStatus, Product, Category, Brand } from '@/types'
 
 interface InventoryListProps {
   initialProducts: Product[]
@@ -17,15 +25,16 @@ interface InventoryListProps {
 }
 
 type StatusFilter = 'all' | 'draft' | 'available' | 'reserved' | 'sold' | 'archived'
+const STATUS_OPTIONS: ProductStatus[] = ['available', 'reserved', 'sold', 'draft', 'archived']
+const FILTER_OPTIONS: StatusFilter[] = ['all', 'available', 'reserved', 'sold', 'draft', 'archived']
 
 export default function InventoryList({
   initialProducts,
-  categories,
-  brands
 }: InventoryListProps) {
   const [products, setProducts] = useState<Product[]>(initialProducts)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid')
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bulkWorking, setBulkWorking] = useState(false)
@@ -33,20 +42,37 @@ export default function InventoryList({
 
   const currencySymbol = process.env.NEXT_PUBLIC_CURRENCY_SYMBOL || '₹'
 
-  // Filter products based on search query and status filter
-  const filteredProducts = products.filter((product) => {
-    const matchesSearch =
-      product.title.toLowerCase().includes(search.toLowerCase()) ||
-      product.slug.toLowerCase().includes(search.toLowerCase()) ||
-      (product.brand?.name && product.brand.name.toLowerCase().includes(search.toLowerCase())) ||
-      (product.category?.name && product.category.name.toLowerCase().includes(search.toLowerCase()))
+  const statusCounts = useMemo(() => {
+    const counts: Record<StatusFilter, number> = {
+      all: products.length,
+      draft: 0,
+      available: 0,
+      reserved: 0,
+      sold: 0,
+      archived: 0,
+    }
+    for (const p of products) {
+      counts[p.status] = (counts[p.status] || 0) + 1
+    }
+    return counts
+  }, [products])
 
-    const matchesStatus = statusFilter === 'all' || product.status === statusFilter
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return products.filter((product) => {
+      const matchesStatus = statusFilter === 'all' || product.status === statusFilter
+      if (!matchesStatus) return false
+      if (!q) return true
+      return (
+        product.title.toLowerCase().includes(q) ||
+        product.slug.toLowerCase().includes(q) ||
+        Boolean(product.brand?.name?.toLowerCase().includes(q)) ||
+        Boolean(product.category?.name?.toLowerCase().includes(q)) ||
+        Boolean(product.size?.toLowerCase().includes(q))
+      )
+    })
+  }, [products, search, statusFilter])
 
-    return matchesSearch && matchesStatus
-  })
-
-  // Checkbox Selection Logic
   const handleToggleSelectAll = () => {
     if (selectedIds.length === filteredProducts.length) {
       setSelectedIds([])
@@ -61,94 +87,89 @@ export default function InventoryList({
     )
   }
 
-  // Bulk Status Update API
-  const handleBulkStatusChange = async (newStatus: string) => {
+  const handleStatusChange = async (product: Product, nextStatus: ProductStatus) => {
+    if (product.status === nextStatus) return
+    const prevStatus = product.status
+
+    setProducts((curr) =>
+      curr.map((p) => (p.id === product.id ? { ...p, status: nextStatus } : p))
+    )
+
+    try {
+      const response = await fetch(`/api/admin/products/${product.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      if (!response.ok) throw new Error()
+      toast.success(`${product.title} → ${nextStatus}`)
+    } catch {
+      setProducts((curr) =>
+        curr.map((p) => (p.id === product.id ? { ...p, status: prevStatus } : p))
+      )
+      toast.error('Could not update status')
+    }
+  }
+
+  const handleBulkStatusChange = async (newStatus: ProductStatus) => {
     if (selectedIds.length === 0) return
+    const ids = [...selectedIds]
+    const prevSnapshot = products
+
     setBulkWorking(true)
+    setProducts((curr) =>
+      curr.map((p) => (ids.includes(p.id) ? { ...p, status: newStatus } : p))
+    )
+    setSelectedIds([])
+
     try {
       const res = await fetch('/api/admin/products/bulk', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: selectedIds, status: newStatus })
+        body: JSON.stringify({ ids, status: newStatus }),
       })
-
       if (!res.ok) {
         const errData = await res.json()
         throw new Error(errData.error || 'Failed to update selected items')
       }
-
-      toast.success(`Updated ${selectedIds.length} items to "${newStatus}"`)
-      setProducts((prev) =>
-        prev.map((p) => (selectedIds.includes(p.id) ? { ...p, status: newStatus as any } : p))
-      )
-      setSelectedIds([])
-      router.refresh()
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update items')
+      toast.success(`Updated ${ids.length} → ${newStatus}`)
+    } catch (err) {
+      setProducts(prevSnapshot)
+      toast.error(err instanceof Error ? err.message : 'Failed to update items')
     } finally {
       setBulkWorking(false)
     }
   }
 
-  const statusControl = (product: Product) => (
-    <select
-      aria-label={`Status for ${product.title}`}
-      disabled={bulkWorking}
-      value={product.status}
-      className="rounded-lg px-2 py-2 bg-secondary text-foreground text-xs capitalize border border-border"
-      onChange={async event => {
-        const status = event.target.value as ProductStatus
-        setBulkWorking(true)
-        try {
-          const response = await fetch('/api/admin/products/' + product.id, {
-            method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({status})
-          })
-          if (!response.ok) throw new Error()
-          setProducts(current => current.map(p=>p.id===product.id ? {...p,status} : p))
-          toast.success('Status updated')
-          router.refresh()
-        } catch {
-          toast.error('Could not update status')
-        } finally {
-          setBulkWorking(false)
-        }
-      }}
-    >
-      {['available','reserved','sold','draft','archived'].map(s=><option key={s} value={s}>{s}</option>)}
-    </select>
-  )
-
-  // Bulk Delete API
   const handleBulkDelete = async () => {
     if (selectedIds.length === 0) return
-    if (!confirm(`Are you sure you want to delete ${selectedIds.length} selected items?`)) return
+    if (!confirm(`Delete ${selectedIds.length} selected drops?`)) return
 
+    const ids = [...selectedIds]
     setBulkWorking(true)
     try {
       const res = await fetch('/api/admin/products/bulk', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: selectedIds })
+        body: JSON.stringify({ ids }),
       })
-
       if (!res.ok) {
         const errData = await res.json()
         throw new Error(errData.error || 'Failed to delete selected items')
       }
-
-      toast.success(`Deleted ${selectedIds.length} items`)
-      setProducts((prev) => prev.filter((p) => !selectedIds.includes(p.id)))
+      setProducts((prev) => prev.filter((p) => !ids.includes(p.id)))
       setSelectedIds([])
+      toast.success(`Deleted ${ids.length} drops`)
       router.refresh()
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to delete items')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to delete items')
     } finally {
       setBulkWorking(false)
     }
   }
 
   const handleDelete = async (id: string, title: string) => {
-    if (!confirm(`Are you sure you want to delete "${title}"?`)) return
+    if (!confirm(`Delete "${title}"?`)) return
 
     setDeletingId(id)
     try {
@@ -157,341 +178,373 @@ export default function InventoryList({
         const errData = await res.json()
         throw new Error(errData.error || 'Failed to delete product')
       }
-
-      toast.success(`Deleted "${title}"`)
       setProducts((prev) => prev.filter((p) => p.id !== id))
       setSelectedIds((prev) => prev.filter((i) => i !== id))
+      toast.success(`Deleted "${title}"`)
       router.refresh()
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to delete product')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to delete product')
     } finally {
       setDeletingId(null)
     }
   }
 
-  const statuses: StatusFilter[] = ['all', 'draft', 'available', 'reserved', 'sold', 'archived']
+  const getPrimaryImage = (product: Product) =>
+    product.images?.find((i) => i.is_primary)?.url || product.images?.[0]?.url || null
 
   return (
-    <div className="space-y-8">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-border/25 pb-6">
-        <div>
-          <h1 className="text-3xl md:text-5xl font-bold tracking-tight">
-            Inventory
-          </h1>
-          <p className="text-sm text-foreground/65 mt-2">
-            Manage your curated 1-of-1 drops ({filteredProducts.length} items shown)
-          </p>
-        </div>
-        <div className="w-full sm:w-auto">
-          <Link
-            href="/admin/products/new"
-            className="inline-flex items-center justify-center gap-2 bg-foreground text-background text-sm font-bold px-5 py-3 hover:bg-foreground/80 transition-colors rounded-lg w-full sm:w-auto min-h-[44px]"
+    <div className="space-y-5 acs-view-enter">
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h1 className="font-display text-[26px] sm:text-[32px] font-semibold leading-tight">
+              Products
+            </h1>
+            <span className="text-[13.5px] text-muted-foreground font-mono-num">
+              {filteredProducts.length}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setViewMode((v) => (v === 'grid' ? 'table' : 'grid'))}
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-border bg-card hover:bg-secondary text-[13px] font-medium transition-colors"
           >
-            <Plus className="h-4 w-4" /> Add product
-          </Link>
+            {viewMode === 'grid' ? (
+              <>
+                <List className="w-4 h-4" />
+                <span>Table</span>
+              </>
+            ) : (
+              <>
+                <LayoutGrid className="w-4 h-4" />
+                <span>Grid</span>
+              </>
+            )}
+          </button>
         </div>
+        <p className="text-[13.5px] text-muted-foreground">
+          Tap any item to edit details, photos, or pricing.
+        </p>
       </div>
 
-      {/* Filters and Search Row */}
-      <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-        {/* Search */}
-        <div className="relative w-full md:max-w-xs">
+      {/* Search + Status Filter */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative w-full lg:max-w-xs">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
           <input
             type="text"
+            name="product-search"
+            aria-label="Search drops"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search catalog..."
-            className="w-full bg-secondary/20 border border-border/25 px-3 py-2.5 pl-9 text-sm sm:text-xs text-foreground placeholder:text-foreground/35 outline-none focus:border-foreground/40 transition-all rounded-lg min-h-[42px] sm:min-h-[38px]"
+            placeholder="Search..."
+            className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-card text-[13px] placeholder:text-muted-foreground outline-none focus:border-foreground/35 transition-colors"
           />
-          <Search className="absolute left-3 top-3.5 sm:top-3 h-3.5 w-3.5 text-foreground/40" />
         </div>
 
-        {/* Status Pills */}
-        <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-2 -mb-2 md:pb-0 md:mb-0 whitespace-nowrap [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] flex-nowrap">
-          {statuses.map((status) => (
-            <button
-              key={status}
-              onClick={() => setStatusFilter(status)}
-              className={`px-3.5 py-2 sm:py-1.5 text-xs sm:text-[9px] font-black uppercase tracking-widest border rounded-lg transition-all cursor-pointer flex-shrink-0 inline-flex items-center justify-center min-h-[38px] sm:min-h-[32px] ${
-                statusFilter === status
-                  ? 'bg-foreground text-background border-foreground'
-                  : 'border-border/15 text-foreground/60 hover:border-foreground/30 hover:text-foreground bg-secondary/10'
-              }`}
-            >
-              {status}
-            </button>
-          ))}
+        <div className="flex items-center gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {FILTER_OPTIONS.map((status) => {
+            const active = statusFilter === status
+            return (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setStatusFilter(status)}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-medium capitalize whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-foreground text-background'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-secondary'
+                }`}
+              >
+                <span>{status}</span>
+                <span className="font-mono-num text-[10.5px] opacity-65">
+                  {statusCounts[status]}
+                </span>
+              </button>
+            )
+          })}
         </div>
       </div>
 
-      <div className="border border-border rounded-lg overflow-hidden bg-secondary/5 shadow-[0_0_22px_rgba(255,255,255,0.04)]">
-        {/* Desktop View */}
-        <div className="hidden lg:block overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-border/20 bg-secondary/20 text-[9px] font-black uppercase tracking-widest text-foreground/50">
-                <th className="py-4 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.length === filteredProducts.length && filteredProducts.length > 0}
-                    onChange={handleToggleSelectAll}
-                    className="rounded-xs accent-foreground cursor-pointer h-3.5 w-3.5"
-                    title="Select All Items"
-                  />
-                </th>
-                <th className="py-4 px-4 w-16">Item</th>
-                <th className="py-4 px-4">Title</th>
-                <th className="py-4 px-4">Brand / Cat</th>
-                <th className="py-4 px-4">Details</th>
-                <th className="py-4 px-4">Price</th>
-                <th className="py-4 px-4 text-center">Views</th>
-                <th className="py-4 px-4">Status</th>
-                <th className="py-4 px-6 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/10 text-xs">
-              {filteredProducts.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="py-12 text-center text-foreground/45 uppercase font-bold tracking-widest">
-                    No products found matching criteria
-                  </td>
+      {/* Lookbook Grid or Minimal Table */}
+      {filteredProducts.length === 0 ? (
+        <div className="rounded-xl bg-card border border-border py-14 px-4 text-center space-y-3">
+          <p className="text-[14px] font-medium">No matching drops</p>
+          <p className="text-[13px] text-muted-foreground">Try a different search or filter.</p>
+          {(search || statusFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('')
+                setStatusFilter('all')
+              }}
+              className="inline-flex items-center h-9 px-4 rounded-lg border border-border bg-card hover:bg-secondary text-[13px] font-medium transition-colors"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      ) : viewMode === 'grid' ? (
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
+          {filteredProducts.map((product) => {
+            const img = getPrimaryImage(product)
+            const isSelected = selectedIds.includes(product.id)
+            return (
+              <article key={product.id} className="group min-w-0 flex flex-col gap-2">
+                <div
+                  className={`relative aspect-[4/3] rounded-xl bg-secondary overflow-hidden border transition-colors ${
+                    isSelected ? 'border-[#cdf950]' : 'border-border'
+                  }`}
+                >
+                  <Link
+                    href={`/admin/products/${product.id}/edit`}
+                    className="block w-full h-full"
+                    aria-label={`Edit ${product.title}`}
+                  >
+                    {img ? (
+                      <Image
+                        src={img}
+                        alt={product.title}
+                        fill
+                        sizes="(max-width: 768px) 45vw, 260px"
+                        className="object-cover transition-opacity duration-200 group-hover:opacity-90"
+                      />
+                    ) : (
+                      <div className="w-full h-full grid place-items-center text-[11px] font-medium text-muted-foreground">
+                        No photo
+                      </div>
+                    )}
+                  </Link>
+
+                  {/* Hidden until hover or selected for ultra-clean lookbook photos */}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSelectOne(product.id)}
+                    aria-label={`Select ${product.title}`}
+                    className={`absolute top-2 left-2 w-6 h-6 rounded-md border grid place-items-center transition-opacity ${
+                      isSelected
+                        ? 'opacity-100 bg-[#cdf950] border-[#cdf950] text-[#0f120e]'
+                        : 'opacity-0 group-hover:opacity-100 focus:opacity-100 bg-black/50 border-white/30 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5 stroke-[2.8]" />
+                  </button>
+
+                  {product.size && (
+                    <span className="pointer-events-none absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/60 text-white text-[10px] font-medium opacity-0 group-hover:opacity-100 transition-opacity">
+                      {product.size}
+                    </span>
+                  )}
+                </div>
+
+                <Link
+                  href={`/admin/products/${product.id}/edit`}
+                  className="text-[13px] font-medium truncate hover:underline leading-snug"
+                  title={product.title}
+                >
+                  {product.title}
+                </Link>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                  <span className="text-[13px] text-muted-foreground font-mono-num">
+                    {currencySymbol}
+                    {Number(product.price).toLocaleString('en-IN')}
+                  </span>
+
+                  <select
+                    id={`grid-status-${product.id}`}
+                    name={`status-${product.id}`}
+                    aria-label={`Status for ${product.title}`}
+                    value={product.status}
+                    onChange={(e) => handleStatusChange(product, e.target.value as ProductStatus)}
+                    className="acs-select w-full sm:w-auto"
+                  >
+                    {STATUS_OPTIONS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="rounded-xl bg-card border border-border overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[680px]">
+              <thead>
+                <tr className="border-b border-border text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all drops"
+                      checked={
+                        selectedIds.length === filteredProducts.length &&
+                        filteredProducts.length > 0
+                      }
+                      onChange={handleToggleSelectAll}
+                      className="accent-foreground h-3.5 w-3.5 cursor-pointer"
+                    />
+                  </th>
+                  <th className="py-3 px-3">Drop</th>
+                  <th className="py-3 px-3">Size</th>
+                  <th className="py-3 px-3">Price</th>
+                  <th className="py-3 px-3">Status</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
-              ) : (
-                filteredProducts.map((product) => {
-                  const primaryImg = product.images?.find((i) => i.is_primary)?.url || product.images?.[0]?.url || 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&q=80&w=100'
+              </thead>
+              <tbody className="divide-y divide-border text-[13px]">
+                {filteredProducts.map((product) => {
+                  const img = getPrimaryImage(product)
                   const isSelected = selectedIds.includes(product.id)
                   return (
                     <tr
                       key={product.id}
-                      className={`hover:bg-secondary/10 transition-colors ${isSelected ? 'bg-secondary/15' : ''}`}
+                      className={`hover:bg-secondary/40 transition-colors ${isSelected ? 'bg-secondary/60' : ''}`}
                     >
-                      <td className="py-4 px-3 text-center">
+                      <td className="py-2.5 px-3 text-center">
                         <input
                           type="checkbox"
+                          aria-label={`Select ${product.title}`}
                           checked={isSelected}
                           onChange={() => handleToggleSelectOne(product.id)}
-                          className="rounded-xs accent-foreground cursor-pointer h-3.5 w-3.5"
+                          className="accent-foreground h-3.5 w-3.5 cursor-pointer"
                         />
                       </td>
-                      <td className="py-4 px-4">
-                        <div className="relative h-12 w-9 overflow-hidden bg-secondary border border-border/10 rounded-lg">
-                          <Image
-                            src={primaryImg}
-                            alt={product.title}
-                            fill
-                            sizes="36px"
-                            className="object-cover"
-                          />
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="relative h-9 w-9 rounded-md bg-secondary border border-border overflow-hidden shrink-0">
+                            {img ? (
+                              <Image src={img} alt={product.title} fill sizes="36px" className="object-cover" />
+                            ) : (
+                              <div className="w-full h-full grid place-items-center text-[8px] text-muted-foreground">
+                                ACS
+                              </div>
+                            )}
+                          </div>
+                          <span className="font-medium truncate max-w-[260px]">{product.title}</span>
                         </div>
                       </td>
-                      <td className="py-4 px-4 max-w-[200px]">
-                        <span className="font-bold uppercase tracking-wider block truncate">
-                          {product.title}
-                        </span>
-                        <span className="text-[9px] text-foreground/40 font-semibold block truncate">
-                          {product.slug}
-                        </span>
+                      <td className="py-2.5 px-3 text-muted-foreground text-[12px]">
+                        {product.size || '—'}
                       </td>
-                      <td className="py-4 px-4 space-y-0.5">
-                        <span className="font-bold text-foreground/80 block uppercase tracking-wider text-[10px]">
-                          {product.brand?.name || 'Generic'}
-                        </span>
-                        <span className="text-[9px] text-foreground/45 uppercase tracking-widest block font-bold">
-                          {product.category?.name || 'Uncategorized'}
-                        </span>
+                      <td className="py-2.5 px-3 font-mono-num">
+                        {currencySymbol}
+                        {Number(product.price).toLocaleString('en-IN')}
                       </td>
-                      <td className="py-4 px-4 space-y-0.5">
-                        <span className="block font-medium">Size: {product.size || 'One Size'}</span>
-                        <span className="block text-[10px] text-foreground/50 uppercase font-semibold">
-                          Cond: {product.condition} • {product.color || 'Curated'}
-                        </span>
+                      <td className="py-2.5 px-3">
+                        <select
+                          id={`tbl-status-${product.id}`}
+                          name={`status-${product.id}`}
+                          aria-label={`Status for ${product.title}`}
+                          value={product.status}
+                          onChange={(e) => handleStatusChange(product, e.target.value as ProductStatus)}
+                          className="acs-select"
+                        >
+                          {STATUS_OPTIONS.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
                       </td>
-                      <td className="py-4 px-4 font-black">
-                        {currencySymbol}{product.price.toLocaleString()}
-                      </td>
-                      <td className="py-4 px-4 text-center font-bold text-foreground/60">
-                        {product.view_count}
-                      </td>
-                      <td className="py-4 px-4">
-                        {statusControl(product)}
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="py-2.5 px-4 text-right">
+                        <div className="inline-flex items-center gap-1">
                           {product.status !== 'draft' && product.status !== 'archived' && (
                             <Link
                               href={`${storefront}/shop/${product.slug}`}
                               target="_blank"
-                              className="p-2 text-foreground/60 hover:text-foreground hover:bg-secondary/60 rounded-lg transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
-                              title="View Storefront"
+                              rel="noopener noreferrer"
+                              className="w-7 h-7 rounded-md grid place-items-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                              title="View on storefront"
                             >
-                              <ExternalLink className="h-4 w-4" />
+                              <ExternalLink className="w-3.5 h-3.5" />
                             </Link>
                           )}
                           <Link
                             href={`/admin/products/${product.id}/edit`}
-                            className="p-2 text-foreground/60 hover:text-foreground hover:bg-secondary/60 rounded-lg transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
-                            title="Edit Item"
+                            className="w-7 h-7 rounded-md grid place-items-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                            title="Edit drop"
                           >
-                            <Edit className="h-4 w-4" />
+                            <Edit className="w-3.5 h-3.5" />
                           </Link>
                           <button
+                            type="button"
                             onClick={() => handleDelete(product.id, product.title)}
                             disabled={deletingId === product.id}
-                            className="p-2 text-foreground/40 hover:text-destructive hover:bg-destructive/5 rounded-lg transition-colors disabled:opacity-50 cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
-                            title="Delete Item"
+                            className="w-7 h-7 rounded-md grid place-items-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-50"
+                            title="Delete drop"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
                     </tr>
                   )
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile / Card view */}
-        <div className="lg:hidden divide-y divide-border/10 text-xs">
-          {filteredProducts.length === 0 ? (
-            <div className="py-12 text-center text-foreground/45 uppercase font-bold tracking-widest">
-              No products found matching criteria
-            </div>
-          ) : (
-            filteredProducts.map((product) => {
-              const primaryImg = product.images?.find((i) => i.is_primary)?.url || product.images?.[0]?.url || 'https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&q=80&w=100'
-              return (
-                <div key={product.id} className="p-3.5 sm:p-4 space-y-3.5 hover:bg-secondary/5 transition-colors">
-                  <div className="flex items-start gap-3.5">
-                    <div className="relative h-16 w-12 overflow-hidden bg-secondary border border-border/10 rounded-lg flex-shrink-0 mt-0.5">
-                      <Image
-                        src={primaryImg}
-                        alt={product.title}
-                        fill
-                        sizes="48px"
-                        className="object-cover"
-                      />
-                    </div>
-                    <div className="flex-grow space-y-1 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="font-bold uppercase tracking-wider block truncate text-xs leading-snug">
-                          {product.title}
-                        </span>
-                        <span className="font-black text-xs sm:text-sm flex-shrink-0">
-                          {currencySymbol}{product.price.toLocaleString()}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 flex-wrap text-[9px] font-bold text-foreground/45 uppercase tracking-wider">
-                        <span>{product.brand?.name || 'Generic'}</span>
-                        <span>•</span>
-                        <span>{product.category?.name || 'Uncategorized'}</span>
-                        <span>•</span>
-                        <span>{product.size || 'OS'}</span>
-                      </div>
-                      <div className="flex justify-between items-center text-[10px] pt-1 gap-2 flex-wrap sm:flex-nowrap">
-                        <span className="text-foreground/50 font-semibold uppercase text-[9px]">
-                          Cond: {product.condition} • {product.color || 'Curated'}
-                        </span>
-                        {statusControl(product)}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2.5 border-t border-border/10">
-                    <span className="text-[9px] text-foreground/45 font-bold uppercase tracking-widest">
-                      Views: {product.view_count}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {product.status !== 'draft' && product.status !== 'archived' && (
-                        <Link
-                          href={`${storefront}/shop/${product.slug}`}
-                          target="_blank"
-                          className="px-2.5 py-1.5 border border-border/25 rounded-lg hover:bg-secondary/40 text-foreground/70 text-[10px] font-bold uppercase flex items-center gap-1 min-h-[38px]"
-                          title="View Storefront"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          <span>View</span>
-                        </Link>
-                      )}
-                      <Link
-                        href={`/admin/products/${product.id}/edit`}
-                        className="px-3 py-1.5 border border-border/30 rounded-lg hover:bg-foreground hover:text-background text-foreground text-[10px] font-bold uppercase flex items-center gap-1 min-h-[38px]"
-                        title="Edit Item"
-                      >
-                        <Edit className="h-3.5 w-3.5" />
-                        <span>Edit</span>
-                      </Link>
-                      <button
-                        onClick={() => handleDelete(product.id, product.title)}
-                        disabled={deletingId === product.id}
-                        className="p-2 border border-border/25 rounded-lg hover:bg-destructive/10 hover:text-destructive text-foreground/40 transition-colors cursor-pointer min-h-[38px] min-w-[38px] flex items-center justify-center"
-                        title="Delete Item"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )
-            })
-          )}
-        </div>
-      </div>
-
-      {/* Floating Bulk Actions Dock */}
-      {selectedIds.length > 0 && (
-        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 z-50 bg-foreground text-background p-3 sm:p-4 rounded-md shadow-2xl border border-border/40 flex flex-col sm:flex-row items-center justify-between gap-3 animate-slide-up pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <div className="flex items-center gap-2">
-            <span className="bg-background text-foreground text-xs font-black px-2 py-0.5 rounded-full">
-              {selectedIds.length}
-            </span>
-            <span className="text-xs font-bold uppercase tracking-wider">
-              {selectedIds.length === 1 ? 'item selected' : 'items selected'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap justify-center w-full sm:w-auto">
-            <button
-              onClick={() => handleBulkStatusChange('available')}
-              disabled={bulkWorking}
-              className="px-2.5 py-1.5 bg-green-500 hover:bg-green-600 text-zinc-950 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all disabled:opacity-50 min-h-[36px] cursor-pointer"
-            >
-              Mark Available
-            </button>
-            <button
-              onClick={() => handleBulkStatusChange('sold')}
-              disabled={bulkWorking}
-              className="px-2.5 py-1.5 bg-destructive hover:opacity-90 text-white text-[10px] font-black uppercase tracking-wider rounded-lg transition-all disabled:opacity-50 min-h-[36px] cursor-pointer"
-            >
-              Mark Sold
-            </button>
-            <button
-              onClick={() => handleBulkStatusChange('reserved')}
-              disabled={bulkWorking}
-              className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-zinc-950 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all disabled:opacity-50 min-h-[36px] cursor-pointer"
-            >
-              Mark Reserved
-            </button>
-            <button
-              onClick={handleBulkDelete}
-              disabled={bulkWorking}
-              className="px-3 py-1.5 border border-background/40 hover:bg-background/20 text-background text-[10px] font-black uppercase tracking-wider rounded-lg transition-all disabled:opacity-50 min-h-[36px] cursor-pointer"
-            >
-              Delete Selected
-            </button>
-            <button
-              onClick={() => setSelectedIds([])}
-              disabled={bulkWorking}
-              className="p-1.5 text-background/60 hover:text-background transition-colors ml-1 cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center"
-              title="Clear selection"
-            >
-              <X className="h-4 w-4" />
-            </button>
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
+
+      {/* Minimal Floating Bulk Action Bar */}
+      <div
+        role="region"
+        aria-label="Bulk actions"
+        className={`fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-foreground text-background shadow-lg max-w-[calc(100vw-24px)] overflow-x-auto transition-all duration-200 ease-[var(--ease-out)] ${
+          selectedIds.length > 0
+            ? 'bottom-[max(76px,calc(env(safe-area-inset-bottom)+68px))] lg:bottom-5 opacity-100 translate-y-0 pointer-events-auto'
+            : 'bottom-0 opacity-0 translate-y-20 pointer-events-none'
+        }`}
+      >
+        <span className="shrink-0 px-2 py-0.5 rounded-md bg-[#cdf950] text-[#0f120e] text-[11.5px] font-semibold">
+          {selectedIds.length}
+        </span>
+        <button
+          type="button"
+          disabled={bulkWorking}
+          onClick={() => handleBulkStatusChange('available')}
+          className="shrink-0 h-7 px-2.5 rounded-md hover:bg-background/15 text-[12px] font-medium transition-colors"
+        >
+          Available
+        </button>
+        <button
+          type="button"
+          disabled={bulkWorking}
+          onClick={() => handleBulkStatusChange('reserved')}
+          className="shrink-0 h-7 px-2.5 rounded-md hover:bg-background/15 text-[12px] font-medium transition-colors"
+        >
+          Reserved
+        </button>
+        <button
+          type="button"
+          disabled={bulkWorking}
+          onClick={() => handleBulkStatusChange('sold')}
+          className="shrink-0 h-7 px-2.5 rounded-md hover:bg-background/15 text-[12px] font-medium transition-colors"
+        >
+          Sold
+        </button>
+        <button
+          type="button"
+          disabled={bulkWorking}
+          onClick={handleBulkDelete}
+          className="shrink-0 h-7 px-2.5 rounded-md hover:bg-red-500/80 text-[12px] font-medium transition-colors"
+        >
+          Delete
+        </button>
+        <button
+          type="button"
+          onClick={() => setSelectedIds([])}
+          aria-label="Clear selection"
+          className="shrink-0 w-7 h-7 rounded-md hover:bg-background/15 grid place-items-center"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
     </div>
   )
 }

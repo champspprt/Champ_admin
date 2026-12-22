@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  ChevronDown,
   Cloud,
   CloudCheck,
   FileSpreadsheet,
@@ -71,6 +72,7 @@ function TransferCard({ state, online }: { state: Progress; online: boolean }) {
 
 export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   const [managing, setManaging] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const shared = !setupIssue && !managing
   const [db, setDb] = useState<IDBDatabase | null>()
   // A rejected local transaction must not prevent an online transfer. Retain the
@@ -355,30 +357,60 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     }
   }
 
+  const hasAttention = !shared || !!unavailable || jobs.some((j) => !!j.error)
+  const showMore = moreOpen || managing || !shared || !!unavailable
+
   return (
-    <div className="mx-auto max-w-[1060px]">
+    <div className="mx-auto max-w-[600px] acs-view-enter">
+      {/* Minimal Header: title + status + More toggle */}
       <div className="flex items-center justify-between gap-2 mb-5">
-        <h1 className="text-3xl md:text-4xl font-bold tracking-tight">Quick upload</h1>
-        <span className="rounded-full px-3 py-2 bg-secondary flex gap-1.5 items-center text-xs font-semibold">
-          {!online ? (
-            <WifiOff size={15} />
-          ) : target ? (
-            <CloudCheck size={16} />
-          ) : (
-            <Cloud size={16} />
-          )}
-          {!online ? 'Offline' : target ? 'Connected' : db === null ? 'Online only' : 'On device'}
-        </span>
+        <h1 className="text-2xl sm:text-[32px] font-semibold tracking-tight">Quick upload</h1>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="rounded-full px-3 py-1.5 bg-secondary border border-border flex gap-1.5 items-center text-xs font-medium">
+            {!online ? (
+              <WifiOff size={14} />
+            ) : target ? (
+              <CloudCheck size={14} className="text-emerald-500" />
+            ) : (
+              <Cloud size={14} />
+            )}
+            <span className="hidden sm:inline">
+              {!online ? 'Offline' : target ? 'Connected' : db === null ? 'Online only' : 'On device'}
+            </span>
+          </span>
+          <button
+            type="button"
+            aria-expanded={showMore}
+            onClick={() => setMoreOpen((v) => !v)}
+            className="relative inline-flex items-center gap-1.5 h-8 px-3 rounded-full border border-border bg-card hover:bg-secondary text-xs font-medium transition-colors"
+          >
+            <span>More</span>
+            <ChevronDown
+              size={14}
+              className={`transition-transform duration-150 ${showMore ? 'rotate-180' : ''}`}
+            />
+            {(hasAttention || pending.length > 0) && !showMore && (
+              <span
+                aria-hidden="true"
+                className="w-2 h-2 rounded-full bg-amber-500 absolute -top-0.5 -right-0.5"
+              />
+            )}
+          </button>
+        </div>
       </div>
-      <a href="/admin/tracking" target="_blank" rel="noreferrer" className={link + ' mb-4'}>Product tracking ↗</a>
+
       {problem && (
         <p role="alert" className="mb-4 rounded-xl border border-red-400 p-3 text-sm">
           {problem}
         </p>
       )}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.25fr_1fr] items-start">
-        <div className={panel}>
-          {db === undefined ? <p>Opening device storage…</p> : (
+
+      {/* Primary Focus: Capture + active upload progress only */}
+      <div className="space-y-4">
+        <div className={panel + ' bg-card'}>
+          {db === undefined ? (
+            <p className="text-sm text-muted-foreground">Opening device storage…</p>
+          ) : (
             <Capture
               add={add}
               inTab={inTab?.code}
@@ -389,185 +421,198 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
               }}
             />
           )}
-          {Object.values(progress).map(state => <TransferCard key={state.code} state={state} online={online} />)}
-          <p className="text-xs text-foreground/65 mt-3 leading-5">
-            {target && online
-              ? 'Keep this page open until Drive and the spreadsheet both confirm the upload.'
-              : !db || inTab ? 'Keep this tab open until you can upload online.'
-                : 'Next queues on this device until Drive and Sheets are ready.'}{' '}
-            Nothing is published to the shop.
-          </p>
+          {Object.values(progress).map((state) => (
+            <TransferCard key={state.code} state={state} online={online} />
+          ))}
         </div>
-        <div className="space-y-4 min-w-0">
-          <section className={panel + ' text-sm space-y-3'}>
-            {managing && settings ? (
-              <OwnerSettings
-                {...settings}
-                onDirect={settings.deviceOnly && settings.directIds && db ? startDirect : undefined}
-                onClose={() => {
-                  setManaging(false)
-                  setCheck((n) => n + 1)
-                }}
-              />
-            ) : (
-              <>
-                <div className="flex items-center gap-2">
-                  <Cloud size={19} />
-                  <h3 className="font-bold text-base">Drive &amp; Sheets</h3>
-                </div>
-                {!shared ? (
-                  <p role="alert">{setupIssue} Items stay on this device.</p>
-                ) : target && online ? (
-                  <>
-                    <p>
-                      {directToken
-                        ? 'Direct upload is on for this tab. Keep it open until all items are saved.'
-                        : 'Automatic sync is on. Next product saves photos and voice to Drive and adds one row to ACS Uploads.'}
-                    </p>
-                    <div className="flex gap-4">
-                      <a
-                        className={link}
-                        target="_blank"
-                        rel="noreferrer"
-                        href={'https://drive.google.com/drive/folders/' + target.root}
-                      >
-                        <FolderOpen size={15} />
-                        Folder
-                      </a>
-                      <a
-                        className={link}
-                        target="_blank"
-                        rel="noreferrer"
-                        href={'https://docs.google.com/spreadsheets/d/' + target.sheet + '/edit'}
-                      >
-                        <FileSpreadsheet size={15} />
-                        Spreadsheet
-                      </a>
-                    </div>
-                  </>
-                ) : !online ? (
-                  <p>Offline · {db && !inTab ? 'Queued uploads resume when you reconnect.' : 'Keep this tab open until you reconnect.'}</p>
-                ) : unavailable ? (
-                  <>
-                    <p role="alert">{unavailable} {db && !inTab ? 'Uploads stay queued on this device.' : 'Keep this tab open.'}</p>
-                    <button
-                      className="quick-control w-full bg-secondary"
-                      disabled={db === undefined}
-                      onClick={() => {
-                        setUnavailable('')
-                        setCheck((n) => n + 1)
-                      }}
-                    >
-                      Retry connection
-                    </button>
-                  </>
-                ) : (
-                  <p role="status">Checking the upload folder and spreadsheet…</p>
-                )}
-                {settings && (
-                  <button
-                    type="button"
-                    className="quick-control w-full border border-border disabled:opacity-50"
-                    disabled={!!active || !!inTab}
-                    onClick={() => {
-                      if (running.current) return
-                      setDirectToken('')
-                      setTarget(undefined)
-                      setUnavailable('')
-                      setManaging(true)
-                    }}
-                  >
-                    {directToken ? 'End direct upload and open settings' : 'Owner settings'}
-                  </button>
-                )}
-              </>
-            )}
-          </section>
-          <section className={panel}>
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold">This device</h3>
-              <span className="text-xs text-foreground/65" aria-live="polite">
+
+        {/* Secondary Details tucked cleanly inside "More" */}
+        {showMore && (
+          <div className="space-y-4 acs-view-enter">
+            <div className="flex items-center justify-between px-1">
+              <a href="/admin/tracking" target="_blank" rel="noreferrer" className={link}>
+                Product tracking ↗
+              </a>
+              <span className="text-xs text-muted-foreground">
                 {pending.length + (inTab ? 1 : 0)} pending · {jobs.length - pending.length} saved
               </span>
             </div>
-            {!jobs.length && !inTab && (
-              <p className="text-sm text-foreground/65 mt-3">
-                Your upload history will appear here.
-              </p>
-            )}
-            <div className="max-h-[430px] overflow-auto">
-              {[...jobs].reverse().map((j) => (
-                <div key={j.code} className="border-t border-border pt-3 mt-3">
-                  <div className="flex items-center gap-2 justify-between">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold break-all">{j.code}</p>
-                      <p className="text-xs text-foreground/75 mt-1">
-                        {j.saved
-                          ? 'Saved to Drive & Sheets'
-                          : active === j.code
-                            ? !online ? 'Paused offline' : progress[j.code]?.retry ? 'Waiting to retry' : 'Uploading…'
-                            : j.error
-                              ? 'Needs attention'
-                              : 'Queued'}{' '}
-                        · {j.saved ? 1 + j.saved.extras.length : j.photos.length} photo(s)
-                        {j.saved?.audio || j.voice ? ' · Voice' : ''}
-                      </p>
-                    </div>
-                    <button
-                      aria-label={'Remove local record ' + j.code}
-                      disabled={!!active || !!inTab}
-                      className="p-2 text-foreground/60 disabled:opacity-30"
-                      onClick={() => remove(j)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
+
+            <section className={panel + ' bg-card text-sm space-y-3'}>
+              {managing && settings ? (
+                <OwnerSettings
+                  {...settings}
+                  onDirect={settings.deviceOnly && settings.directIds && db ? startDirect : undefined}
+                  onClose={() => {
+                    setManaging(false)
+                    setCheck((n) => n + 1)
+                  }}
+                />
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    <Cloud size={18} />
+                    <h3 className="font-semibold text-sm">Drive &amp; Sheets</h3>
                   </div>
-                  {j.error && <p className="text-xs text-red-500 my-2 break-words">{j.error}</p>}
-                  {j.error && !!db && target && (
+                  {!shared ? (
+                    <p role="alert">{setupIssue} Items stay on this device.</p>
+                  ) : target && online ? (
+                    <>
+                      <p className="text-muted-foreground text-xs leading-5">
+                        {directToken
+                          ? 'Direct upload is on for this tab. Keep it open until all items are saved.'
+                          : 'Automatic sync is on. Photos and voice save to Drive and add one row to ACS Uploads.'}
+                      </p>
+                      <div className="flex gap-4">
+                        <a
+                          className={link}
+                          target="_blank"
+                          rel="noreferrer"
+                          href={'https://drive.google.com/drive/folders/' + target.root}
+                        >
+                          <FolderOpen size={15} />
+                          Folder
+                        </a>
+                        <a
+                          className={link}
+                          target="_blank"
+                          rel="noreferrer"
+                          href={'https://docs.google.com/spreadsheets/d/' + target.sheet + '/edit'}
+                        >
+                          <FileSpreadsheet size={15} />
+                          Spreadsheet
+                        </a>
+                      </div>
+                    </>
+                  ) : !online ? (
+                    <p className="text-xs text-muted-foreground">
+                      Offline · {db && !inTab ? 'Queued uploads resume when you reconnect.' : 'Keep this tab open until you reconnect.'}
+                    </p>
+                  ) : unavailable ? (
+                    <>
+                      <p role="alert">
+                        {unavailable} {db && !inTab ? 'Uploads stay queued on this device.' : 'Keep this tab open.'}
+                      </p>
+                      <button
+                        className="quick-control w-full bg-secondary"
+                        disabled={db === undefined}
+                        onClick={() => {
+                          setUnavailable('')
+                          setCheck((n) => n + 1)
+                        }}
+                      >
+                        Retry connection
+                      </button>
+                    </>
+                  ) : (
+                    <p role="status" className="text-xs text-muted-foreground">
+                      Checking the upload folder and spreadsheet…
+                    </p>
+                  )}
+                  {settings && (
                     <button
-                      className={link}
-                      onClick={() =>
-                        updateList({ ...j, error: undefined })
-                      }
+                      type="button"
+                      className="quick-control w-full border border-border disabled:opacity-50"
+                      disabled={!!active || !!inTab}
+                      onClick={() => {
+                        if (running.current) return
+                        setDirectToken('')
+                        setTarget(undefined)
+                        setUnavailable('')
+                        setManaging(true)
+                      }}
                     >
-                      <RotateCw size={14} />
-                      Retry
+                      {directToken ? 'End direct upload and open settings' : 'Owner settings'}
                     </button>
                   )}
-                  {j.saved && (
-                    <div className="flex flex-wrap gap-3 mt-3">
-                      <a className={link} target="_blank" rel="noreferrer" href={j.saved.folder}>
-                        Files
-                      </a>
-                      <button className={link} onClick={() => copy(j)}>
-                        <Sparkles size={13} />
-                        Copy Gemini prompt
-                      </button>
-                      <a
-                        className={link}
-                        target="_blank"
-                        rel="noreferrer"
-                        href="https://gemini.google.com/app"
+                </>
+              )}
+            </section>
+
+            <section className={panel + ' bg-card'}>
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-sm">This device</h3>
+                <span className="text-xs text-muted-foreground" aria-live="polite">
+                  {pending.length + (inTab ? 1 : 0)} pending · {jobs.length - pending.length} saved
+                </span>
+              </div>
+              {!jobs.length && !inTab && (
+                <p className="text-xs text-muted-foreground mt-3">
+                  Your upload history will appear here.
+                </p>
+              )}
+              <div className="max-h-[430px] overflow-auto">
+                {[...jobs].reverse().map((j) => (
+                  <div key={j.code} className="border-t border-border pt-3 mt-3">
+                    <div className="flex items-center gap-2 justify-between">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold break-all">{j.code}</p>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {j.saved
+                            ? 'Saved to Drive & Sheets'
+                            : active === j.code
+                              ? !online ? 'Paused offline' : progress[j.code]?.retry ? 'Waiting to retry' : 'Uploading…'
+                              : j.error
+                                ? 'Needs attention'
+                                : 'Queued'}{' '}
+                          · {j.saved ? 1 + j.saved.extras.length : j.photos.length} photo(s)
+                          {j.saved?.audio || j.voice ? ' · Voice' : ''}
+                        </p>
+                      </div>
+                      <button
+                        aria-label={'Remove local record ' + j.code}
+                        disabled={!!active || !!inTab}
+                        className="p-2 text-muted-foreground disabled:opacity-30"
+                        onClick={() => remove(j)}
                       >
-                        Open Gemini
-                      </a>
+                        <Trash2 size={16} />
+                      </button>
                     </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            {prompt && (
-              <textarea
-                aria-label="Gemini prompt"
-                className="w-full border p-2 mt-3"
-                rows={5}
-                value={prompt}
-                readOnly
-                onFocus={(e) => e.target.select()}
-              />
-            )}
-          </section>
-        </div>
+                    {j.error && <p className="text-xs text-red-500 my-2 break-words">{j.error}</p>}
+                    {j.error && !!db && target && (
+                      <button
+                        className={link}
+                        onClick={() => updateList({ ...j, error: undefined })}
+                      >
+                        <RotateCw size={14} />
+                        Retry
+                      </button>
+                    )}
+                    {j.saved && (
+                      <div className="flex flex-wrap gap-3 mt-3">
+                        <a className={link} target="_blank" rel="noreferrer" href={j.saved.folder}>
+                          Files
+                        </a>
+                        <button className={link} onClick={() => copy(j)}>
+                          <Sparkles size={13} />
+                          Copy Gemini prompt
+                        </button>
+                        <a
+                          className={link}
+                          target="_blank"
+                          rel="noreferrer"
+                          href="https://gemini.google.com/app"
+                        >
+                          Open Gemini
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {prompt && (
+                <textarea
+                  aria-label="Gemini prompt"
+                  className="w-full border border-border rounded-lg bg-secondary p-2 mt-3 text-xs"
+                  rows={5}
+                  value={prompt}
+                  readOnly
+                  onFocus={(e) => e.target.select()}
+                />
+              )}
+            </section>
+          </div>
+        )}
       </div>
     </div>
   )

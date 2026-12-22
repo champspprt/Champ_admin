@@ -12,7 +12,7 @@ export type Snapshot = {
   warnings: string[]
 }
 export const stages = {
-  queued: 'On device', uploaded: 'Uploaded', new: 'Awaiting Gemini', reviewed: 'Reviewed',
+  queued: 'On device', uploaded: 'Uploaded', new: 'Awaiting Gemini', processing: 'Gemini processing', reviewed: 'Reviewed',
   catalog: 'In catalog', draft: 'Draft', available: 'Available', reserved: 'Reserved',
   sold: 'Sold', archived: 'Archived', issue: 'Needs attention',
 }
@@ -31,7 +31,8 @@ function stageOf(row: Entry): keyof typeof stages {
   if (row.product) return row.product.status
   if (row.catalog) return 'catalog'
   const status = row.upload?.status.toUpperCase()
-  if (status === 'REVIEWED' || status === 'READY') return 'reviewed'
+  if (status === 'PROCESSING') return 'processing'
+  if (status === 'PROCESSED' || status === 'REVIEWED' || status === 'READY') return 'reviewed'
   if (status === 'NEW') return 'new'
   return row.local?.saved || row.upload ? 'uploaded' : 'queued'
 }

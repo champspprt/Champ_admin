@@ -20,6 +20,7 @@ test('mobile links, reordered headers and missing trailing cells', () => {
   assert.deepEqual(rows([columns.slice().reverse(), row.slice().reverse()]), [row])
   assert.equal(rows([columns, ['A']])[0][10], '')
   assert.throws(() => rows([['Product ID']]))
+  assert.throws(() => rows([[...columns, 'Sync Status'], [...row, 'PENDING']]), /ACS Sync/)
 })
 test('draft defaults, cover first, unique photos and matched brand', () => {
   const a = draft(row, [{ name: 'sample', id: 'brand' }], [])

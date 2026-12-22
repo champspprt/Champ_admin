@@ -83,6 +83,7 @@ function setup() {
     '@/lib/auth': {getAdminUser:async()=>state.admin, isAdminAuthenticated:async()=>state.admin},
     '@/lib/supabase/server':{createClient:async()=>db, createAdminClient:async()=>db},
   }
+  mocks['./catalog-sparkle']=load('lib/catalog-sparkle.ts',mocks)
   mocks['@/lib/catalog-media']=load('lib/catalog-media.ts',mocks)
   mocks['@/lib/catalog']=load('lib/catalog.ts',mocks)
   const lookups = load('lib/data/catalog-lookups.ts',mocks)
@@ -160,6 +161,11 @@ test('bound sheet preview and retry never publish, resend a confirmed photo or s
   const parent = o=>({hasNext:()=>!!o,next(){const old=o;o=null;return old}})
   const folder = { getName:()=>row[0],isTrashed:()=>false,
     getParents:()=>parent({getId:()=>'root',isTrashed:()=>false}) }
+  const headers = [...columns,'Sync Status','Sync Error','Retry Count','Synced At']
+  const record = (code,status) => [code,...row.slice(1),status,'',0,'']
+  const first = record(row[0],'READY')
+  const sheetRows = [first,record('ACS-77','PENDING'),record('ACS-78','')]
+  let offline = false
   let interrupt=true
   const env = {
     console:{log:()=>{}},
@@ -174,8 +180,16 @@ test('bound sheet preview and retry never publish, resend a confirmed photo or s
       getEditors:()=>[],getParents:()=>parent(folder),getSize:()=>123,
       getMimeType:()=>'image/jpeg',getBlob:()=>({getBytes:()=>[1,2,3]}),
     })},
-    SpreadsheetApp:{openById:()=>({getSheetByName:()=>({
-      getLastRow:()=>2,getLastColumn:()=>11,getRange:()=>({getValues:()=>[columns,row]}),
+    SpreadsheetApp:{flush:()=>{},openById:()=>({getSheetByName:()=>({
+      getLastRow:()=>sheetRows.length+1,
+      getRange:(r,c,h,w)=>({
+        getValues:()=>[headers,...sheetRows].slice(r-1,r-1+h).map(values=>values.slice(c-1,c-1+w)),
+        setValues:([values])=>{
+          assert.equal(c,12)
+          assert.equal(w,4)
+          sheetRows[r-2].splice(11,4,...values)
+        },
+      }),
     })})},
     UrlFetchApp:{fetch(url,opts){
       assert.equal(url,origin+'/api/catalog-sync')
@@ -183,6 +197,7 @@ test('bound sheet preview and retry never publish, resend a confirmed photo or s
       assert.equal(opts.followRedirects,false)
       const action=opts.headers['X-ACS-Photo']?'photo':JSON.parse(opts.payload).action
       seen.push(action)
+      if(offline) throw Error('unavailable')
       if(action==='finish'&&interrupt){interrupt=false;throw Error('lost reply')}
       return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({
         ready:true,price:999,issues:[],photo:id+'.webp',confirmed:action==='finish',
@@ -191,12 +206,84 @@ test('bound sheet preview and retry never publish, resend a confirmed photo or s
   }
   vm.runInNewContext(read('automation/VercelCatalog.gs').replace("ADMIN_ORIGIN = ''","ADMIN_ORIGIN = '"+origin+"'")
     .replace("UPLOAD_ROOT_ID = ''","UPLOAD_ROOT_ID = 'root'").replace("CATALOG_ID = ''","CATALOG_ID = 'catalog'"),env)
+  const triggers=[{getHandlerFunction:()=> 'syncCatalog'}]
+  const book={getId:()=>'catalog'}
+  env.SpreadsheetApp.getActiveSpreadsheet=()=>book
+  env.SpreadsheetApp.getUi=()=>({alert:()=>true,Button:{YES:true},ButtonSet:{}})
+  env.ScriptApp={
+    getProjectTriggers:()=>triggers.slice(),
+    deleteTrigger:t=>triggers.splice(triggers.indexOf(t),1),
+    newTrigger:name=>({
+      getHandlerFunction:()=>name,
+      timeBased(){return this},
+      everyMinutes(n){assert.equal(n,5);this.interval=n;return this},
+      forSpreadsheet(b){assert.equal(b,book);return this},
+      onEdit(){this.edit=true;return this},
+      create(){triggers.push(this)},
+    }),
+  }
+  env.installCatalogSync()
+  env.installCatalogSync()
+  assert.deepEqual(triggers.map(t=>t.getHandlerFunction()),['pollCatalog','catalogEdited'])
+  assert.equal(triggers[0].interval,5)
+  assert.equal(triggers[1].edit,true)
   assert.match(env.runCatalog_(true),/Ready 1/)
   assert.deepEqual(seen,['check'])
+  assert.equal(first[11],'READY')
   assert.match(env.syncCatalog(),/Errors 1/)
   assert.match(env.syncCatalog(),/Drafts saved 1/)
   env.syncCatalog()
   assert.deepEqual(seen,['check','check','photo','finish','check','finish'])
+  assert.equal(first[11],'SYNCED')
+  assert.equal(first[13],1)
+  assert.ok(first[14])
+  seen.length = 0
+  env.pollCatalog()
+  assert.deepEqual(seen,[])
+  const edit = (first,last,tab='Products') => env.catalogEdited({
+    source:{getId:()=>'catalog'}, range:{getSheet:()=>({getName:()=>tab}),
+      getRow:()=>first,getLastRow:()=>last,getColumn:()=>12,getLastColumn:()=>12},
+  })
+  const next=record('ACS-13','READY')
+  folder.getName=()=>next[0]
+  sheetRows.push(next)
+  next[3]='   '
+  edit(5,5)
+  assert.equal(next[11],'ERROR')
+  next[3]='Jersey'
+  next[11]='READY'
+  sheetRows.push([...next])
+  assert.match(edit(5,5),/Repeated Product ID/)
+  sheetRows.pop()
+  next[11]='READY'
+  next[12]=''
+  edit(5,5,'Other')
+  assert.deepEqual(seen,[])
+  edit(2,5)
+  edit(5,5)
+  env.syncCatalog()
+  assert.deepEqual(seen,['check','photo','finish'])
+  assert.equal(next[11],'SYNCED')
+  const stale=record('ACS-14','SYNCING')
+  stale[2]='https://drive.google.com/file/d/extra/view'
+  folder.getName=()=>stale[0]
+  sheetRows.push(stale)
+  seen.length=0
+  env.pollCatalog()
+  assert.equal(stale[11],'SYNCED')
+  assert.deepEqual(seen,['check','photo','photo','finish'])
+  const failed=record('ACS-15','READY')
+  sheetRows.push(failed)
+  offline=true
+  seen.length=0
+  for(let n=0;n<6;n++) env.pollCatalog()
+  assert.equal(seen.length,4)
+  assert.equal(failed[11],'ERROR')
+  assert.ok(failed[12])
+  assert.equal(failed[13],3)
+  assert.equal(failed[14],'')
+  assert.equal(sheetRows[1][11],'PENDING')
+  assert.equal(sheetRows[2][11],'')
 })
 
 
@@ -275,4 +362,38 @@ test('lookup failures do not silently insert an unlinked product', async () => {
   state.fail = null
   assert.equal((await send(input)).status,200)
   assert.equal(state.product.brand_id,state.brands[0].id)
+})
+
+test('sync reverses a matching white sparkle only, retaining dimensions and normal uploads',async()=>{
+  const {media}=setup()
+  const {restoreSparkle}=load('lib/catalog-sparkle.ts',{})
+  const width=864, height=1152
+  const raw={width,height,channels:3}
+  const plain=Buffer.alloc(width*height*3,100)
+  const center=((height-120)*width+width-120)*3
+  for(const shape of ['circle','square','star','partial','none']){
+    const b=Buffer.from(plain)
+    for(let y=-24;y<24;y++)for(let x=-24;x<24;x++){
+      const dx=Math.abs(x+.5),dy=Math.abs(y+.5)
+      const star=Math.hypot(31-dx,31-dy)>31.5
+      if(shape==='square'||(shape==='circle'&&Math.hypot(dx,dy)<14)||
+          (shape==='star'&&star)||(shape==='partial'&&star&&x<0)){
+        const pos=center+(y*width+x)*3
+        b.fill(154,pos,pos+3)
+      }
+    }
+    const pixels=Buffer.from(b)
+    assert.equal(restoreSparkle(pixels,width,height,3),shape==='star',shape)
+    if(shape!=='star'){
+      assert.ok(b.equals(pixels))
+      continue
+    }
+    assert.ok(Math.abs(pixels[center]-100)<5)
+    const png=await sharp(b,{raw}).png().toBuffer()
+    for(const sync of [true,false]){
+      const {data,info}=await sharp(await media.compressPhoto(png,sync)).raw().toBuffer({resolveWithObject:true})
+      assert.deepEqual([info.width,info.height],[width,height])
+      assert.ok(Math.abs(data[center]-(sync?100:154))<8)
+    }
+  }
 })

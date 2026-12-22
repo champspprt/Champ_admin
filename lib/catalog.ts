@@ -21,6 +21,9 @@ export function sheetId(link: string) {
 }
 export function rows(values: unknown[][]) {
   const [headers, ...body] = values
+  // The read-only browser importer cannot claim or confirm a managed row.
+  if (headers?.some(h => String(h).trim() === 'Sync Status'))
+    throw Error('This sheet uses ACS Sync. Mark completed rows READY and choose ACS Sync → Sync now in Google Sheets.')
   const indices = columns.map((name) => headers?.findIndex((h) => String(h).trim() === name) ?? -1)
   if (indices.includes(-1))
     throw Error('Missing columns — ' + columns.filter((_, i) => indices[i] < 0).join(', '))

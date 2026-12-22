@@ -22,6 +22,8 @@ test('one ID from queued upload to published listing, without inventing a review
   assert.equal(stage({ uploads: [] }, [job]), 'queued')
   assert.equal(stage({ uploads: null }), 'uploaded')
   assert.equal(stage({}), 'new')
+  assert.equal(stage({ uploads: [{ ...upload, status: 'PROCESSING' }] }), 'processing')
+  assert.equal(stage({ uploads: [{ ...upload, status: 'PROCESSED' }] }), 'reviewed')
   assert.equal(stage({ uploads: [{ ...upload, status: 'REVIEWED' }] }), 'reviewed')
   assert.equal(stage({ catalog: [item] }), 'catalog')
   for (const status of ['draft', 'available', 'reserved', 'sold', 'archived']) {

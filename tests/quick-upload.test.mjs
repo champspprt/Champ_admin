@@ -37,7 +37,10 @@ test('Gemini handoff matches the product ID, private media and existing Sheet', 
     assert.ok(prompt.includes(ref))
   }
   assert.match(prompt, /WAIT/)
-  assert.match(prompt, /In ACS Details, find the same Product ID/)
+  assert.match(prompt, /ACS Product Catalog → Products/)
+  assert.match(prompt, /PENDING to READY in a separate final catalog write/)
+  assert.match(prompt, /PROCESSED/)
+  assert.doesNotMatch(prompt, /ACS Details/)
   assert.match(prompt, /only Status .* in ACS Uploads/)
   assert.match(prompt, /Never append a duplicate/)
   assert.throws(() => geminiPrompt({}), /Wait for Google sync/)

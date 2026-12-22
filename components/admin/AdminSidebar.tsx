@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
+  Activity,
   LayoutDashboard,
   Users,
   Sheet,
@@ -36,6 +37,7 @@ const toolLinks = [
   { href: '/admin/catalog', label: 'Catalog import', icon: Sheet },
   { href: '/admin/banner', label: 'Hero slides', icon: ImageIcon },
   { href: '/admin/storage', label: 'Storage', icon: HardDrive },
+  { href: '/admin/health', label: 'System health', icon: Activity },
 ]
 
 function isRouteActive(pathname: string, href: string) {
@@ -324,7 +326,7 @@ function MobileNavigation({ pathname }: { pathname: string }) {
             onClick={() => setMoreOpen(false)}
           />
           <div className="lg:hidden fixed left-3 right-3 bottom-[max(74px,calc(env(safe-area-inset-bottom)+68px))] z-[42] bg-card border border-border rounded-2xl p-2.5 shadow-lg acs-view-enter space-y-2">
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               {toolLinks.map(({ href, label, icon: Icon }) => {
                 const active = isRouteActive(pathname, href)
                 return (

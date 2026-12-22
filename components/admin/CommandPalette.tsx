@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import {
+  Activity,
   Search,
   Package,
   PlusCircle,
@@ -41,6 +42,7 @@ const COMMAND_ITEMS: CommandItem[] = [
   { id: 'sheets', title: 'Catalog import', subtitle: 'Sync Google Sheets & Drive drafts', icon: Sheet, href: '/admin/catalog', category: 'Tools' },
   { id: 'banners', title: 'Hero slides', subtitle: 'Edit homepage banner gallery', icon: ImageIcon, href: '/admin/banner', category: 'Tools' },
   { id: 'storage', title: 'Storage', subtitle: 'Optimize and clean image assets', icon: HardDrive, href: '/admin/storage', category: 'Tools' },
+  { id: 'health', title: 'System health', subtitle: 'Check database, storage, sync and storefront status', icon: Activity, href: '/admin/health', category: 'Tools' },
   { id: 'theme', title: 'Toggle light / dark theme', subtitle: 'Switch appearance immediately', icon: SunMoon, action: 'theme', category: 'UI' },
   { id: 'public-shop', title: 'Open Storefront', subtitle: 'View live customer shop', icon: ShoppingBag, href: `${storefront}/shop`, category: 'External' },
 ]

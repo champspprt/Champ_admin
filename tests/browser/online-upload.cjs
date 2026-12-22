@@ -24,7 +24,7 @@ function bundle() {
     modules['./OwnerSettings'] = {default:()=>null}
     modules['next/image'] = {default:'img'}
   `
-  for (const name of ['google', 'queue', 'relay', 'handoff', 'Capture', 'QuickUpload']) {
+  for (const name of ['google', 'queue', 'transfer', 'relay', 'handoff', 'Capture', 'QuickUpload']) {
     const component = /^[A-Z]/.test(name)
     const file = component ? 'components/quick-upload/' + name + '.tsx' : 'lib/quick-upload/' + name + '.ts'
     add((component ? './' : '@/lib/quick-upload/') + name, ts.transpileModule(
@@ -49,6 +49,7 @@ async function run(engine, executablePath, js) {
     page.setDefaultTimeout(60000)
     page.on('pageerror', error => console.error(error))
     const actions = []
+    const reports = []
     const media = []
     const target = { account: 'owner', root: 'root', sheet: 'sheet' }
     let loseReply = true
@@ -89,6 +90,13 @@ async function run(engine, executablePath, js) {
         return add.apply(this,args)
       }
     })
+    await page.exposeFunction('checkProgress', report => reports.push(report))
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        const bars = [...document.querySelectorAll('[role=progressbar]')]
+        if (bars.length) window.checkProgress(bars.map(b => [b.getAttribute('aria-label'), b.getAttribute('aria-valuenow')]))
+      }).observe(document.body, { subtree:true, childList:true, attributes:true })
+    })
     await page.addScriptTag({content: js})
     await page.getByText('Connected',{exact:true}).waitFor()
     await page.locator('input[aria-label="Choose product photos"]').setInputFiles({
@@ -99,17 +107,32 @@ async function run(engine, executablePath, js) {
       name:'audio.m4a', mimeType:'audio/mp4', buffer:Buffer.from('voice-data'),
     })
     await page.locator('audio').waitFor()
+    // Even when the phone cannot write to IndexedDB, reconnecting should
+    // start the transfer without a tap or a new product ID.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
+      window.dispatchEvent(new Event('offline'))
+    })
+    await page.getByText('Offline', { exact: true }).waitFor()
     await page.getByText('Next product',{exact:true}).click()
+    await page.getByText('Waiting for a connection.', { exact: false }).waitFor()
+    assert.equal(actions.filter(a=>a.action === 'reserve').length,0)
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+      window.dispatchEvent(new Event('online'))
+    })
     await page.getByText('Lost acknowledgement').waitFor()
     assert.equal(await page.locator('audio').count(), 1)
     assert.equal(await page.getByText('1 / 12').count(), 1)
-    await page.getByText('Retry upload',{exact:true}).click()
+    // No manual retry. The first response was lost after the data reached Drive.
     await page.getByText('Saved to Drive & Sheets',{exact:false}).waitFor()
     assert.equal(await page.locator('audio').count(),0)
     assert.equal(actions.filter(a=>a.action === 'reserve').length,1)
     assert.equal(new Set(actions.filter(a=>a.code).map(a=>a.code)).size,1)
+    assert.ok(reports.some(r => r[0][0] === 'Photo 1' && r[0][1] === '100' && r[1][0] === 'Voice note' && r[1][1] === '100'))
+    assert.equal(actions.filter(a=>a.action === 'finish').length,2)
     assert.deepEqual(media,['photo-data','voice-data'])
-    console.log(engine.name(), 'PASS storage failure, voice/photo bytes, lost reply and single-ID retry')
+    console.log(engine.name(), 'PASS offline resume, storage failure, progress, voice/photo bytes, lost reply and automatic single-ID retry')
   } finally {
     server.close()
     await browser.close()

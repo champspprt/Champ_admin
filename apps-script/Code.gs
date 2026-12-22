@@ -100,6 +100,38 @@ function doPost(e) {
       account: Session.getEffectiveUser().getEmail(),
     }
     if (request.action === 'status') return result_({ target })
+    if (request.action === 'tracking') {
+      // Read only the configured private sheets. Never accept sheet IDs from the browser.
+      const uploads = tab.getLastRow() > 1
+        ? tab.getRange(2, 1, tab.getLastRow() - 1, 5).getValues()
+          .filter(row => row[0]).map(row => ({
+            code: String(row[0]).trim(), status: String(row[4]).trim(),
+            photos: (row[1] ? 1 : 0) + String(row[2] || '').split(/[\s,;]+/).filter(Boolean).length,
+            voice: Boolean(row[3]),
+          }))
+        : []
+      const catalogId = config.ACS_CATALOG_SHEET_ID
+      let catalog = null
+      if (catalogId) {
+        try {
+          privateOwner_(DriveApp.getFileById(catalogId))
+          const sheet = SpreadsheetApp.openById(catalogId).getSheetByName('Products')
+          const rows = sheet.getRange(1, 1, sheet.getLastRow(), Math.min(sheet.getLastColumn(), 26)).getValues()
+          const names = rows.shift().map(n => String(n).trim())
+          const cols = ['Product ID', 'Product Name', 'Main Image (Edited)'].map(n => names.indexOf(n))
+          if (cols.some(i => i < 0 || names.lastIndexOf(names[i]) !== i)) throw Error('headers')
+          const [id, title, image] = cols
+          catalog = rows.filter(row => row[id]).map(row => ({
+            code: String(row[id]).trim(), title: String(row[title]).trim().slice(0, 200),
+            cover: Boolean(String(row[image]).trim()),
+          }))
+        } catch {
+          // An inaccessible catalog must not hide the independently verified upload list.
+          return result_({ target, uploads, catalog: null, catalogError: true })
+        }
+      }
+      return result_({ target, uploads, catalog })
+    }
     if (
       request.sheet !== target.sheet ||
       request.root !== target.root ||

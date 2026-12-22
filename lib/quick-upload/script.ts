@@ -1,7 +1,9 @@
 import { createHmac } from 'node:crypto'
 
 // No credentials or raw Apps Script responses may cross the server boundary.
-export class ScriptError extends Error {}
+export class ScriptError extends Error {
+  constructor(message: string, readonly retryable = false) { super(message) }
+}
 
 const errors: Record<string, string> = {
   signature: 'Check that ACS_SCRIPT_SECRET matches the upload script.',
@@ -49,9 +51,10 @@ export async function callScript(url: string, secret: string, data: object): Pro
     if (!res.ok) throw Error()
     result = await res.json()
   } catch {
-    throw new ScriptError(accessError)
+    throw new ScriptError(accessError, true)
   }
   if (result?.error)
-    throw new ScriptError(Object.hasOwn(errors, result.error) ? errors[result.error] : errors.setup)
+    throw new ScriptError(Object.hasOwn(errors, result.error) ? errors[result.error] : errors.setup,
+      ['busy', 'missing'].includes(result.error))
   return result
 }

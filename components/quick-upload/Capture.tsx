@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   ArrowRight,
   Camera,
@@ -98,10 +98,11 @@ function Photo({
 type CaptureProps = {
   add: (photos: File[], voice?: File) => Promise<void>
   inTab?: string
+  resume: boolean
   onEdit: () => void
 }
 
-export default function Capture({ add, inTab, onEdit }: CaptureProps) {
+export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
   const [photos, setPhotos] = useState<File[]>([])
   const [voice, setVoice] = useState<File>()
   const audio = useFileUrl(voice)
@@ -209,6 +210,11 @@ export default function Capture({ add, inTab, onEdit }: CaptureProps) {
       setError('Allow microphone access, or attach an audio file.')
     }
   }
+  const resumeUpload = useEffectEvent(() => { void next() })
+  useEffect(() => {
+    if (resume && mode === 'idle') resumeUpload()
+  }, [resume, mode])
+
   async function next() {
     if (!photos.length || mode !== 'idle') return
     setMode('saving')

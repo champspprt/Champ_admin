@@ -201,7 +201,7 @@ export async function POST(req: NextRequest) {
     const sessions = await beginBatch(token, target, { ...data, ids })
     return issueTickets(data, sessions, store.secret, binding)
   } catch (error) {
-    if (error instanceof ScriptError) return fail(error.message, 502)
+    if (error instanceof ScriptError) return reply({ error: error.message, retryable: error.retryable }, 502)
     if (error instanceof SheetConfirmationError) return fail(error.message, 502)
     if (error instanceof SetupError) return fail(error.message, 503)
     if (error instanceof z.ZodError || error instanceof SyntaxError)

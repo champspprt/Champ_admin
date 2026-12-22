@@ -1,5 +1,7 @@
+import type { Monitor } from './transfer'
 import type { Destination, Job, Receipt } from './queue'
 
+export class Interrupted extends Error {}
 export class OwnerUnavailable extends Error {}
 
 export const chunkSize = 3 * 1024 * 1024
@@ -10,8 +12,10 @@ type Result = {
   saved?: Receipt
   error?: string
 }
-async function send(data: object, bytes?: Blob) {
-  return fetch('/api/admin/quick-upload', {
+type Part = { monitor: Monitor; index: number; offset: number }
+async function send(data: object, bytes?: Blob, part?: Part) {
+  const url = '/api/admin/quick-upload'
+  const init: RequestInit = {
     method: 'POST',
     cache: 'no-store',
     signal: AbortSignal.timeout(65000),
@@ -21,17 +25,18 @@ async function send(data: object, bytes?: Blob) {
       ...(bytes ? { 'X-ACS-Part': JSON.stringify(data) } : {}),
     },
     body: bytes || JSON.stringify(data),
-  })
+  }
+  return part ? part.monitor.send(url, init, part.index, part.offset) : fetch(url, init)
 }
 
-async function call(data: object, bytes?: Blob): Promise<Result> {
+async function call(data: object, bytes?: Blob, part?: Part): Promise<Result> {
   let response: Response
   try {
-    response = await send(data, bytes)
+    response = await send(data, bytes, part)
   } catch {
     // A dropped response may hide a completed write. Only repeat status reads.
     if (!('action' in data && data.action === 'status'))
-      throw Error('No reply from ACS Admin. Keep this tab open, check your connection and retry.')
+      throw new Interrupted('No reply from ACS Admin. Keep this tab open, check your connection and retry.')
     try {
       response = await send(data)
     } catch {
@@ -40,6 +45,9 @@ async function call(data: object, bytes?: Blob): Promise<Result> {
   }
   const result = await response.json().catch(() => null)
   if (response.status === 503 && result?.error) throw new OwnerUnavailable(result.error)
+  if (result?.retryable !== false &&
+      ([408, 429, 500, 502, 503, 504].includes(response.status) || (response.ok && !result)))
+    throw new Interrupted(result?.error || 'No confirmation from ACS Admin.')
   if (!response.ok || !result || result.error)
     throw Error(result?.error || 'Upload interrupted. Check your connection and retry.')
   return result
@@ -61,6 +69,7 @@ export async function relaySync(
   target: Destination,
   job: Job,
   checkpoint: (job: Job) => Promise<void>,
+  monitor?: Monitor,
 ): Promise<Receipt> {
   if (
     job.target &&
@@ -87,9 +96,14 @@ export async function relaySync(
   if (begin.tickets?.length !== files.length) throw Error('Missing Drive upload sessions.')
   for (const [i, file] of files.entries()) {
     const ticket = begin.tickets[i]
-    if (!ticket) continue
+    if (!ticket) {
+      monitor?.accepted(i, file.size)
+      continue
+    }
     for (let offset = 0; offset < file.size; offset += chunkSize) {
-      await call({ ticket, offset }, file.slice(offset, offset + chunkSize))
+      const end = Math.min(file.size, offset + chunkSize)
+      await call({ ticket, offset }, file.slice(offset, end), monitor && { monitor, index: i, offset })
+      monitor?.accepted(i, end)
     }
   }
   const { saved } = await call({ action: 'finish', ids, ...product })

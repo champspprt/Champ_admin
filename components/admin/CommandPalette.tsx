@@ -36,6 +36,7 @@ const COMMAND_ITEMS: CommandItem[] = [
   { id: 'catalog', title: 'Products', subtitle: 'Manage all 1-of-1 drops and status', icon: Package, href: '/admin/products', category: 'Daily' },
   { id: 'add-product', title: 'Add new drop', subtitle: 'Create a new product listing', icon: PlusCircle, href: '/admin/products/new', category: 'Action' },
   { id: 'quick-upload', title: 'Quick upload', subtitle: 'Capture photos + voice note draft', icon: CloudUpload, href: '/admin/quick-upload', category: 'Daily' },
+  { id: 'tracking', title: 'Product tracking', subtitle: 'Follow uploads, Gemini review, drafts and publishing', icon: Package, href: '/admin/tracking', category: 'Daily' },
   { id: 'waitlist', title: 'Waitlist', subtitle: 'View buyers waiting for drops', icon: Users, href: '/admin/waitlist', category: 'Daily' },
   { id: 'sheets', title: 'Catalog import', subtitle: 'Sync Google Sheets & Drive drafts', icon: Sheet, href: '/admin/catalog', category: 'Tools' },
   { id: 'banners', title: 'Hero slides', subtitle: 'Edit homepage banner gallery', icon: ImageIcon, href: '/admin/banner', category: 'Tools' },

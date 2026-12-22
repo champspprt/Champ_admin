@@ -28,6 +28,10 @@ function bundle() {
     modules['next/link'] = { default: 'a' }
     modules['@/components/CatalogImage'] = { default: 'img' }
     modules['@/lib/storefront'] = { storefront: '' }
+    modules['@/lib/quick-upload/queue'] = {
+      openQueue: async () => ({ close() {} }),
+      queued: async () => [{ code:'ACS-MXXJ22XR-000011', created: 1, photos: [{}] }],
+    }
     window.requests = []
     window.confirm = () => true
     window.fetch = async (url, options) => {
@@ -39,8 +43,14 @@ function bundle() {
       return { ok: true }
     }
   `
-  for (const name of ['useProductActions.ts', 'InventoryList.tsx', 'AdminDashboardClient.tsx']) {
-    add('./' + name.split('.')[0], ts.transpileModule(readFileSync('components/admin/' + name, 'utf8'), {
+  for (const [name, file] of Object.entries({
+    './useProductActions': 'components/admin/useProductActions.ts',
+    './InventoryList': 'components/admin/InventoryList.tsx',
+    './AdminDashboardClient': 'components/admin/AdminDashboardClient.tsx',
+    '@/lib/quick-upload/tracking': 'lib/quick-upload/tracking.ts',
+    './Tracker': 'app/admin/tracking/Tracker.tsx',
+  })) {
+    add(name, ts.transpileModule(readFileSync(file, 'utf8'), {
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText)
   }
@@ -51,7 +61,19 @@ function bundle() {
         { id: 'a', title: 'Apple', slug: 'apple', status: 'draft', price: 99 },
         { id: 'b', title: 'Berry', slug: 'berry', status: 'available', price: 199 },
       ],
-      waitlist: [], currencySymbol: '₹'
+      waitlist: [], currencySymbol: '₹', owner: 'staff',
+      snapshot: {
+        warnings: [], sheet: 'sheet',
+        uploads: [
+          { code:'ACS-MXXJ22XR-000012', status:'NEW', photos:1, voice:true },
+          { code:'ACS-MXXJ22XR-000013', status:'REVIEWED', photos:2, voice:true },
+        ],
+        catalog: [{ code:'ACS-MXXJ22XR-000013', title:'Cotton shirt', cover:true }],
+        products: [
+          { id:'a', slug:'catalog-acs-mxxj22xr-000013', status:'draft', title:'Cotton shirt' },
+          { id:'b', slug:'catalog-acs-mxxj22xr-000014', status:'available', title:'Blue jacket' },
+        ],
+      }
     }))
     mount('InventoryList')
   `
@@ -115,7 +137,19 @@ async function test(engine, executablePath) {
       await apple.selectOption('sold')
       assert.equal(await apple.inputValue(), 'sold')
     }
-    console.log(engine.name(), 'PASS selection, delete targets, concurrent updates, rollback and retry')
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.evaluate(() => window.mount('Tracker'))
+    await page.getByText('ACS-MXXJ22XR-000011').waitFor()
+    const cards = page.locator('article')
+    assert.equal(await cards.count(), 4)
+    await page.getByRole('button', { name: /^Drafts/ }).click()
+    assert.equal(await cards.count(), 1)
+    assert.equal(await page.getByText('Edit product').getAttribute('href'), '/admin/products/a/edit')
+    await page.getByLabel('Product stage').selectOption('all')
+    await page.getByLabel('Search tracked products').fill('blue')
+    assert.equal(await page.getByRole('link', { name: 'Shop', exact: true }).getAttribute('href'), '/shop/catalog-acs-mxxj22xr-000014')
+    assert.equal(await cards.count(), 1)
+    console.log(engine.name(), 'PASS selection, delete targets, status rollback, tracking filters and product links')
   } finally {
     await browser.close()
   }

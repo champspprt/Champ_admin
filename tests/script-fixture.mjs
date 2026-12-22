@@ -26,7 +26,7 @@ export default function fixture(secret) {
     getLastRow: () => rows.length,
     appendRow: (r) => rows.push([...r]),
     getRange: (r, c, h, w) => ({
-      getValues: () => [rows[r - 1].slice(c - 1, c - 1 + w)],
+      getValues: () => rows.slice(r - 1, r - 1 + h).map(row => row.slice(c - 1, c - 1 + w)),
       createTextFinder: (value) => ({
         matchEntireCell() {
           return this

@@ -69,7 +69,9 @@ export default function AdminDashboardClient({
             Dashboard
           </h1>
           <p className="text-[13.5px] text-muted-foreground mt-1">
-            Update item status or check buyers waiting for drops.
+            <Link href="/admin/tracking" prefetch={false} className="inline-flex items-center gap-1 underline underline-offset-4">
+              Product tracking <span aria-hidden="true">→</span>
+            </Link>
           </p>
         </div>
 

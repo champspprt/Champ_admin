@@ -14,7 +14,8 @@ import {
 import { toast } from 'sonner'
 import Capture from './Capture'
 import OwnerSettings, { type OwnerSettingsProps } from './OwnerSettings'
-import { OwnerUnavailable, ownerDestination, relaySync } from '@/lib/quick-upload/relay'
+import { delays, transferWithRetry, type Progress } from '@/lib/quick-upload/transfer'
+import { Interrupted, OwnerUnavailable, ownerDestination, relaySync } from '@/lib/quick-upload/relay'
 import { authorize, directDestination, GoogleError, syncJob } from '@/lib/quick-upload/google'
 import { geminiPrompt } from '@/lib/quick-upload/handoff'
 import { enqueue, openQueue, persist, queued, readJob, removeJob, type Destination, type Job, type QueueItem } from '@/lib/quick-upload/queue'
@@ -28,6 +29,46 @@ const explain = (e: unknown) => (e instanceof Error ? e.message : 'Please try ag
 const link = 'inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 text-xs'
 const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 
+function TransferCard({ state, online }: { state: Progress; online: boolean }) {
+  const { code, files, retry } = state
+  const finished = files.every(file => file.percent === 100)
+  const [time, setTime] = useState(Date.now)
+  useEffect(() => {
+    if (!retry || !online) return
+    const timer = window.setInterval(() => setTime(Date.now()), 500)
+    return () => window.clearInterval(timer)
+  }, [retry, online])
+  return (
+    <section aria-label={'Upload progress ' + code} className="rounded-2xl bg-card border border-border p-4 mt-4 space-y-3">
+      <div className="flex items-center justify-between flex-wrap gap-2 text-sm">
+        <strong>{code}</strong>
+        <span role="status" className="text-muted-foreground">
+          {!online ? 'Offline · resumes on reconnect' : retry
+            ? 'Retry ' + retry.number + ' of ' + delays.length + ' in ' +
+              Math.max(0, Math.min(delays[retry.number - 1] / 1000, Math.ceil((retry.at - time) / 1000))) + 's'
+            : finished ? 'Confirming Drive & Sheet…' : 'Uploading to Drive…'}
+        </span>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2">
+        {files.map(({ label, percent }) => (
+          <div key={label} className="flex items-center gap-3 text-xs">
+            <span className="w-16">{label}</span>
+            <div role="progressbar" aria-label={label} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}
+              className="h-2 flex-1 overflow-hidden rounded-full bg-secondary">
+              <div className="h-full rounded-full bg-lime-600 dark:bg-lime-300" style={{ width: percent + '%' }} />
+            </div>
+            <span className="w-10 text-right tabular-nums">{percent}%</span>
+          </div>
+        ))}
+      </div>
+      {retry && <div className="flex flex-wrap gap-2 justify-between text-xs">
+        <span>{retry.message}</span>
+        <button className={link} disabled={!online} onClick={retry.now}>Retry upload</button>
+      </div>}
+    </section>
+  )
+}
+
 export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   const [managing, setManaging] = useState(false)
   const shared = !setupIssue && !managing
@@ -35,6 +76,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   // A rejected local transaction must not prevent an online transfer. Retain the
   // exact files and reserved IDs until the server confirms both destinations.
   const [inTab, setInTab] = useState<Job>()
+  const [resumeOnConnect, setResumeOnConnect] = useState(false)
   const sending = useRef(false)
   const [jobs, setJobs] = useState<QueueItem[]>([])
   const [target, setTarget] = useState<Destination>()
@@ -46,6 +88,37 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   const [online, setOnline] = useState(true)
   const [prompt, setPrompt] = useState('')
   const running = useRef(false)
+  const [progress, setProgress] = useState<Record<string, Progress>>({})
+  const lifetime = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    return () => controller.abort()
+  }, [])
+  const transferJob = useCallback(async (
+    destination: Destination, job: Job, checkpoint: (partial: Job) => Promise<void>,
+  ) => {
+    const signal = lifetime.current!.signal
+    try {
+      return await transferWithRetry(job,
+        (current, save, monitor) => directToken
+          ? syncJob(directToken, destination, current, save, monitor)
+          : relaySync(destination, current, save, monitor),
+        checkpoint,
+        state => setProgress(prev => ({ ...prev, [job.code]: state })),
+        error => error instanceof Interrupted || (!!directToken && (
+          error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError') ||
+          (error instanceof GoogleError && [408, 429, 500, 502, 503, 504].includes(error.status))
+        )), signal,
+      )
+    } finally {
+      setProgress(prev => {
+        const copy = { ...prev }
+        delete copy[job.code]
+        return copy
+      })
+    }
+  }, [directToken])
   const pending = jobs.filter((j) => !j.saved)
   const updateList = useCallback((job: QueueItem) => {
     setJobs((prev) =>
@@ -146,6 +219,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   async function add(photos: File[], voice?: File) {
     if (sending.current) throw Error('Upload in progress.')
     sending.current = true
+    setResumeOnConnect(false)
     try {
       const created = Date.now()
       const job = inTab ?? {
@@ -161,11 +235,6 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
           // No fallback on an ID collision. Never associate different photos with that ID.
           if (error instanceof DOMException && error.name === 'ConstraintError')
             throw Error('Product ID already exists. Tap Next product to generate another.')
-          if (!online || !target) {
-            const reason = error instanceof DOMException && error.name === 'QuotaExceededError'
-              ? 'Device storage is full.' : 'Could not keep an offline copy.'
-            throw Error(reason + ' Keep this tab open and retry once Connected.')
-          }
         }
         if (row) {
           updateList(row)
@@ -173,14 +242,15 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
           return
         }
       }
-      if (!online || !target)
-        throw Error('Keep this tab open and retry when Drive & Sheets are connected.')
-
+      if (!target && !shared)
+        throw Error('Check Drive & Sheets setup. There is no offline copy. Keep this tab open.')
       setInTab(job)
+      if (!online || !target) {
+        setResumeOnConnect(true)
+        throw Error('Waiting for a connection. This upload will start automatically when connected.')
+      }
       const checkpoint = async (partial: Job) => setInTab(partial)
-      const saved = directToken
-        ? await syncJob(directToken, target, job, checkpoint)
-        : await relaySync(target, job, checkpoint)
+      const saved = await transferJob(target, job, checkpoint)
       const receipt = { code: job.code, created: job.created, photos: [], saved, target }
       // A failed local history write cannot undo a verified Drive + Sheet upload.
       if (db) await persist(db, receipt).catch(() => undefined)
@@ -215,11 +285,10 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
           item = partial
           updateList(await persist(db, partial))
         }
-        const saved = directToken
-          ? await syncJob(directToken, target, item, checkpoint)
-          : await relaySync(target, item, checkpoint)
+        const saved = await transferJob(target, item, checkpoint)
         updateList(await persist(db, { code: item.code, created: item.created, photos: [], saved, target }))
       } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return
         if (!item) throw e
         if (directToken && e instanceof GoogleError && e.status === 401) {
           setDirectToken('')
@@ -255,7 +324,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
         running.current = false
         setActive('')
       })
-  }, [jobs, db, active, target, online, owner, updateList, directToken, managing])
+  }, [jobs, db, active, target, online, owner, updateList, directToken, managing, transferJob])
 
   async function remove(item: QueueItem) {
     if (
@@ -301,6 +370,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
           {!online ? 'Offline' : target ? 'Connected' : db === null ? 'Online only' : 'On device'}
         </span>
       </div>
+      <a href="/admin/tracking" target="_blank" rel="noreferrer" className={link + ' mb-4'}>Product tracking ↗</a>
       {problem && (
         <p role="alert" className="mb-4 rounded-xl border border-red-400 p-3 text-sm">
           {problem}
@@ -312,12 +382,14 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
             <Capture
               add={add}
               inTab={inTab?.code}
+              resume={!!inTab && resumeOnConnect && online && !!target}
               onEdit={() => {
                 if (confirm('Stop retrying ' + inTab?.code + '? Check Drive and Sheets before sending as a new product.'))
                   setInTab(undefined)
               }}
             />
           )}
+          {Object.values(progress).map(state => <TransferCard key={state.code} state={state} online={online} />)}
           <p className="text-xs text-foreground/65 mt-3 leading-5">
             {target && online
               ? 'Keep this page open until Drive and the spreadsheet both confirm the upload.'
@@ -345,7 +417,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                 </div>
                 {!shared ? (
                   <p role="alert">{setupIssue} Items stay on this device.</p>
-                ) : target ? (
+                ) : target && online ? (
                   <>
                     <p>
                       {directToken
@@ -374,7 +446,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                     </div>
                   </>
                 ) : !online ? (
-                  <p>Offline · {db && !inTab ? 'Queued uploads resume when you reconnect.' : 'Keep this tab open and retry when online.'}</p>
+                  <p>Offline · {db && !inTab ? 'Queued uploads resume when you reconnect.' : 'Keep this tab open until you reconnect.'}</p>
                 ) : unavailable ? (
                   <>
                     <p role="alert">{unavailable} {db && !inTab ? 'Uploads stay queued on this device.' : 'Keep this tab open.'}</p>
@@ -415,10 +487,10 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
             <div className="flex items-center justify-between">
               <h3 className="font-bold">This device</h3>
               <span className="text-xs text-foreground/65" aria-live="polite">
-                {pending.length} pending · {jobs.length - pending.length} saved
+                {pending.length + (inTab ? 1 : 0)} pending · {jobs.length - pending.length} saved
               </span>
             </div>
-            {!jobs.length && (
+            {!jobs.length && !inTab && (
               <p className="text-sm text-foreground/65 mt-3">
                 Your upload history will appear here.
               </p>
@@ -433,7 +505,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                         {j.saved
                           ? 'Saved to Drive & Sheets'
                           : active === j.code
-                            ? 'Uploading…'
+                            ? !online ? 'Paused offline' : progress[j.code]?.retry ? 'Waiting to retry' : 'Uploading…'
                             : j.error
                               ? 'Needs attention'
                               : 'Queued'}{' '}

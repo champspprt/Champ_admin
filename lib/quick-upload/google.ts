@@ -1,3 +1,4 @@
+import type { Monitor } from './transfer'
 import type { Job, Destination, Receipt } from './queue'
 
 type OAuthResult = { access_token?: string; error?: string }
@@ -118,8 +119,8 @@ export class GoogleError extends Error {
   }
 }
 
-async function request(token: string, url: string, init: RequestInit = {}) {
-  const response = await fetch(url, {
+async function request(token: string, url: string, init: RequestInit = {}, monitor?: Monitor, index = 0) {
+  const options: RequestInit = {
     ...init,
     cache: 'no-store',
     headers: {
@@ -127,7 +128,8 @@ async function request(token: string, url: string, init: RequestInit = {}) {
       ...init.headers,
     },
     signal: AbortSignal.timeout(120000),
-  })
+  }
+  const response = monitor ? await monitor.send(url, options, index) : await fetch(url, options)
   if (!response.ok) {
     const reason = await response.json().catch(() => null)
     throw new GoogleError(
@@ -230,6 +232,14 @@ function valuesUrl(sheet: string, range: string, tab = uploads.title) {
 
 async function values(token: string, sheet: string, range: string, tab = uploads.title) {
   return (await json<{ values?: string[][] }>(token, valuesUrl(sheet, range, tab))).values || []
+}
+
+export async function uploadHistory(token: string, sheet: string) {
+  const rows = await values(token, sheet, 'A2:E')
+  return rows.filter(row => row[0]).map(([code, main, extras, audio, status]) => ({
+    code, status: status || '', voice: Boolean(audio),
+    photos: Number(Boolean(main)) + (extras || '').split(/[\s,;]+/).filter(Boolean).length,
+  }))
 }
 
 export async function prepare(
@@ -366,7 +376,7 @@ async function startTransfer(
   return location
 }
 
-async function ensureFile(token: string, id: string, parent: string, name: string, file?: File) {
+async function ensureFile(token: string, id: string, parent: string, name: string, file?: File, monitor?: Monitor, index = 0) {
   const mimeType = file ? mime(file) : folderMime
   const metadata = { id, name, mimeType, parents: [parent] }
   // Drive rejects a second create with an allocated ID, including retries after a lost response.
@@ -386,14 +396,14 @@ async function ensureFile(token: string, id: string, parent: string, name: strin
         method: 'POST',
         headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
         body,
-      })
+      }, monitor, index)
     } else {
       const location = await startTransfer(token, metadata, file.size)
       await request(token, location, {
         method: 'PUT',
         headers: { 'Content-Type': mimeType },
         body: file,
-      })
+      }, monitor, index)
     }
   } catch (e) {
     if (!(e instanceof GoogleError && e.status === 409)) throw e
@@ -436,6 +446,7 @@ export async function syncJob(
   target: Destination,
   job: Job,
   checkpoint: (job: Job) => Promise<void>,
+  monitor?: Monitor,
 ): Promise<Receipt> {
   if (job.target && !sameDestination(job.target, target)) {
     throw new Error('Reconnect the original Drive account, folder and spreadsheet for this item.')
@@ -456,7 +467,8 @@ export async function syncJob(
   for (const [i, file] of files.entries()) {
     const name = uploadName(mime(file), i)
     if (!(await confirmed(token, media[i], folder, name, mime(file), file.size)))
-      await ensureFile(token, media[i], folder, name, file)
+      await ensureFile(token, media[i], folder, name, file, monitor, i)
+    monitor?.accepted(i, file.size)
   }
   return finishBatch(token, target, {
     ids,

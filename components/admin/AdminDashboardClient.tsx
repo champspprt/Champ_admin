@@ -78,16 +78,16 @@ export default function AdminDashboardClient({
         <div className="grid grid-cols-2 sm:flex items-center gap-2.5 w-full sm:w-auto shrink-0">
           <Link
             href="/admin/quick-upload"
-            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-[10px] border border-border bg-card hover:bg-secondary text-[13.5px] font-medium text-foreground transition-colors whitespace-nowrap"
+            className="lime-btn !min-h-[42px] !px-4 !rounded-[10px] whitespace-nowrap"
           >
             <CloudUpload className="w-4 h-4 shrink-0" />
             <span>Quick upload</span>
           </Link>
           <Link
             href="/admin/products/new"
-            className="lime-btn !min-h-[42px] !px-4 !rounded-[10px] whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-[10px] border border-border bg-card hover:bg-secondary text-[13.5px] font-medium text-foreground transition-colors whitespace-nowrap"
           >
-            <Plus className="w-4 h-4 shrink-0 stroke-[2.4]" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>Add product</span>
           </Link>
         </div>

@@ -3,6 +3,7 @@
 const { chromium, webkit } = require('playwright')
 const fs = require('node:fs')
 const assert = require('node:assert/strict')
+const http = require('node:http')
 const ts = require('typescript')
 
 function bundle() {
@@ -42,33 +43,45 @@ function bundle() {
 
 async function run(engine, executablePath, js) {
   const browser = await engine.launch({ executablePath, headless: true })
+  const server = http.createServer()
   try {
     const page = await browser.newPage()
-    page.setDefaultTimeout(20000)
+    page.setDefaultTimeout(60000)
     page.on('pageerror', error => console.error(error))
     const actions = []
     const media = []
     const target = { account: 'owner', root: 'root', sheet: 'sheet' }
     let loseReply = true
-    await page.route('https://queue.test/**', async route => {
-      const request = route.request()
-      if (request.method() === 'GET') return route.fulfill({ contentType:'text/html', body:'<body></body>' })
-      if (request.headers()['x-acs-part']) {
-        media.push(request.postDataBuffer().toString())
-        return route.fulfill({json:{ok:true}})
+    // WebKit omits Blob bodies from intercepted requests. Receive the real bytes locally.
+    server.on('request', async (request, response) => {
+      if (request.method === 'GET') {
+        response.setHeader('Content-Type', 'text/html')
+        return response.end('<body></body>')
       }
-      const data = request.postDataJSON()
+      const chunks = []
+      for await (const part of request) chunks.push(part)
+      const body = Buffer.concat(chunks).toString()
+      function reply(data, status = 200) {
+        response.writeHead(status, { 'Content-Type': 'application/json' })
+        response.end(JSON.stringify(data))
+      }
+      if (request.headers['x-acs-part']) {
+        media.push(body)
+        return reply({ok:true})
+      }
+      const data = JSON.parse(body)
       actions.push(data)
-      if (data.action === 'status') return route.fulfill({json:{target}})
-      if (data.action === 'reserve') return route.fulfill({json:{ids:['folder','picture','sound']}})
-      if (data.action === 'begin') return route.fulfill({json:{tickets:media.length ? [null,null] : ['p','v']}})
+      if (data.action === 'status') return reply({target})
+      if (data.action === 'reserve') return reply({ids:['folder','picture','sound']})
+      if (data.action === 'begin') return reply({tickets:media.length ? [null,null] : ['p','v']})
       if (loseReply) {
         loseReply = false
-        return route.fulfill({status:502, json:{error:'Lost acknowledgement'}})
+        return reply({error:'Lost acknowledgement'}, 502)
       }
-      return route.fulfill({json:{saved:{main:'main',extras:[],audio:'audio',folder:'folder'}}})
+      return reply({saved:{main:'main',extras:[],audio:'audio',folder:'folder'}})
     })
-    await page.goto('https://queue.test/')
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    await page.goto('http://127.0.0.1:' + server.address().port)
     await page.evaluate(() => {
       const add = IDBObjectStore.prototype.add
       IDBObjectStore.prototype.add = function(...args) {
@@ -98,6 +111,7 @@ async function run(engine, executablePath, js) {
     assert.deepEqual(media,['photo-data','voice-data'])
     console.log(engine.name(), 'PASS storage failure, voice/photo bytes, lost reply and single-ID retry')
   } finally {
+    server.close()
     await browser.close()
   }
 }

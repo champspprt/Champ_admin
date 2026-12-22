@@ -23,6 +23,7 @@ import { storefront } from '@/lib/storefront'
 import { useTheme } from '@/components/providers/ThemeProvider'
 import AdminLogoutButton from './AdminLogoutButton'
 import CommandPalette from './CommandPalette'
+import ProcessNotifications from './ProcessNotifications'
 
 const dailyLinks = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
@@ -218,6 +219,7 @@ export default function AdminSidebar({ children }: { children: React.ReactNode }
             </div>
 
             <div className="flex items-center gap-1.5">
+              <ProcessNotifications />
               <button
                 type="button"
                 onClick={toggleTheme}

@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { columns, draft } from '@/lib/catalog'
+import { catalogDraft, linkNewNames } from '@/lib/data/catalog-lookups'
 import { blobKey, chunk, filePattern, mediaUrl, receivePart } from '@/lib/catalog-media'
 
 export const maxDuration = 60
@@ -58,12 +59,11 @@ export async function POST(req: NextRequest) {
         return reply({ error: 'Image list changed. Review draft in Admin.' }, 409)
       return reply({ confirmed: true })
     }
-    const [brands, categories] = await Promise.all([
-      db.from('brands').select('id,name'), db.from('categories').select('id,name'),
-    ])
-    if (brands.error || categories.error) throw Error('Lookups unavailable')
-    const { product, issues } = draft(row, brands.data, categories.data)
-    if (action === 'check') return reply({ price: product.price, issues, ready: true })
+    if (action === 'check') {
+      const { product, issues, additions } = await catalogDraft(db, row)
+      const planned = Object.entries(additions).map(([field, name]) => 'New ' + field + ' · ' + name)
+      return reply({ price: product.price, issues: [...issues, ...planned], ready: true })
+    }
     if (photos.length !== parsed.files.length || new Set(photos).size !== photos.length)
       return reply({ error: 'Missing private images.' }, 400)
     for (const name of photos) {
@@ -75,6 +75,7 @@ export async function POST(req: NextRequest) {
       sort_order: index, is_primary: index === 0,
     }))
     if (!existing) {
+      const product = await linkNewNames(db, await catalogDraft(db, row))
       const result = await db.from('products').insert({ ...product, id })
       if (result.error) throw result.error
     }

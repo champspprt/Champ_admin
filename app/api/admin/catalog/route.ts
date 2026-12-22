@@ -2,8 +2,7 @@ import { blobKey, mediaUrl, removeBlobKeys, savePhoto } from '@/lib/catalog-medi
 import { isAdminAuthenticated } from '@/lib/auth'
 import { createAdminClient } from '@/lib/supabase/server'
 import { columns, draft } from '@/lib/catalog'
-import { getBrands } from '@/lib/data/brands'
-import { getCategories } from '@/lib/data/categories'
+import { catalogDraft, linkNewNames } from '@/lib/data/catalog-lookups'
 import { z } from 'zod'
 
 export const maxDuration = 60
@@ -15,12 +14,8 @@ export async function POST(request: Request) {
   const form = await request.formData()
   const row = z.array(z.string().max(20000)).length(columns.length).safeParse(form.getAll('cell'))
   if (!row.success) return Response.json({ error: 'Invalid row' }, { status: 400 })
-  const [brands, categories, db] = await Promise.all([
-    getBrands(),
-    getCategories(),
-    createAdminClient(),
-  ])
-  const { product, files, validId, issues } = draft(row.data, brands, categories)
+  const db = await createAdminClient()
+  const { product, files, validId, issues } = draft(row.data, [], [])
   const photos = form.getAll('photo')
   if (!validId || photos.length !== files.length || issues.includes('Invalid image link'))
     return Response.json({ error: 'Check ID and photos' }, { status: 400 })
@@ -35,7 +30,8 @@ export async function POST(request: Request) {
         throw Error('Unsupported image')
       paths.push(await savePhoto(Buffer.from(await file.arrayBuffer())))
     }
-    const saved = await db.from('products').insert(product).select('id').single()
+    const linked = await linkNewNames(db, await catalogDraft(db, row.data))
+    const saved = await db.from('products').insert(linked).select('id').single()
     if (saved.error) throw saved.error
     created = saved.data.id
     if (paths.length) {

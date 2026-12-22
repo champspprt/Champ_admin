@@ -116,7 +116,8 @@ export default function Catalog({ clientId, brands, categories, existing }: Prop
       </p>
       <p className="text-sm">
         Missing or invalid prices default to ₹999, conditions to Good and names to the Product ID.
-        Review flagged fields in Products. Imports always start as drafts.
+        New category and brand names are added when you save drafts. Leave the cell empty or use
+        “None” when a name is unknown. Check spelling before importing.
       </p>
       <input
         aria-label="Google Sheet URL"
@@ -153,7 +154,7 @@ export default function Catalog({ clientId, brands, categories, existing }: Prop
           </button>
         </div>
       )}
-      {items.map(({ product: p, issues, files }, i) => (
+      {items.map(({ product: p, issues, additions, files }, i) => (
         <article key={i} className="rounded-xl border p-4 space-y-2 break-words">
           <label className="flex gap-3 font-bold">
             <input
@@ -179,6 +180,9 @@ export default function Catalog({ clientId, brands, categories, existing }: Prop
               .filter(Boolean)
               .join(' · ')}
           </p>
+          {!blocked[i] && Object.entries(additions).map(([field, name]) => (
+            <p key={field} className="text-sm text-muted-foreground">New {field} on save · {name}</p>
+          ))}
           {issues.length > 0 && (
             <p className="text-amber-700 dark:text-amber-300">Review — {issues.join(', ')}</p>
           )}

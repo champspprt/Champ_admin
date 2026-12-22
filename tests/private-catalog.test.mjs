@@ -17,7 +17,7 @@ function load(file, mocks) {
   const env = { CATALOG_SYNC_SECRET: 's'.repeat(64), NEXT_PUBLIC_SUPABASE_URL: 'https://example.test',
     CATALOG_SUPABASE_SECRET_KEY: 'fixture', BLOB_READ_WRITE_TOKEN: 'test' }
   vm.runInNewContext(code, {
-    require: name => mocks[name] || native(name), exports, Response, Buffer, crypto, process: {env}, console,
+    require: name => mocks[name] || native(name), exports, Response, Buffer, crypto, URL, File, process: {env}, console,
   })
   return exports
 }
@@ -28,7 +28,7 @@ const key = 's'.repeat(64)
 
 function setup() {
   const objects = new Map()
-  const state = { admin: false, product: null, images: [], objects }
+  const state = { admin: false, product: null, images: [], objects, brands: [], categories: [] }
   const blob = {
     async put(path, bytes, options) {
       assert.equal(options.access, 'private')
@@ -44,12 +44,29 @@ function setup() {
   }
   const db = {
     from(table) {
+      if (table === 'brands' || table === 'categories') return {
+        select() { return this },
+        order() { return this },
+        range(start, end) { return {data:state[table].slice(start, end+1)} },
+        insert(record) { this.record = record; return this },
+        single() {
+          const entries = state[table]
+          if (state.fail === table) return {error:{code:'42501'}}
+          if (entries.some(x => x.slug === this.record.slug)) return {error:{code:'23505'}}
+          const data = { ...this.record, id: table + '-' + entries.length }
+          entries.push(data)
+          return {data}
+        },
+        eq(key, value) { this[key] = value; return this },
+        maybeSingle() { return {data:state[table].find(item => item.slug === this.slug)} },
+      }
       return {
         eq(k, v) { this[k]=v; return this },
         limit() { return this },
+        single() { return {data: state.product} },
         select() { this.data = state.images; return this },
         insert(data) {
-          if (table==='products') state.product = data
+          if (table==='products') state.product = {id,...data}
           else if (!state.interrupt) state.images = data
           return this
         },
@@ -63,11 +80,14 @@ function setup() {
   }
   const mocks = {
     '@vercel/blob': blob, '@supabase/supabase-js':{createClient:()=>db},
-    '@/lib/auth': {getAdminUser:async()=>state.admin},
-    '@/lib/supabase/server':{createClient:async()=>db},
+    '@/lib/auth': {getAdminUser:async()=>state.admin, isAdminAuthenticated:async()=>state.admin},
+    '@/lib/supabase/server':{createClient:async()=>db, createAdminClient:async()=>db},
   }
   mocks['@/lib/catalog-media']=load('lib/catalog-media.ts',mocks)
   mocks['@/lib/catalog']=load('lib/catalog.ts',mocks)
+  const lookups = load('lib/data/catalog-lookups.ts',mocks)
+  mocks['@/lib/data/catalog-lookups'] = lookups
+  const manual = load('app/api/admin/catalog/route.ts',mocks).POST
   const { POST } = load('app/api/catalog-sync/route.ts',mocks)
   const { GET } = load('app/api/catalog-media/[name]/route.ts',mocks)
   const send=(data, bytes, auth=key)=>POST({
@@ -76,7 +96,7 @@ function setup() {
     json:async()=>data, arrayBuffer:async()=>bytes,
   })
   const view=name=>GET(null,{params:Promise.resolve({name})})
-  return {state,send,view,media:mocks['@/lib/catalog-media']}
+  return {state,send,view,db,lookups,manual,media:mocks['@/lib/catalog-media']}
 }
 
 test('private import through Vercel, same draft after interruption, media status changes without public caching',async()=>{
@@ -177,4 +197,82 @@ test('bound sheet preview and retry never publish, resend a confirmed photo or s
   assert.match(env.syncCatalog(),/Drafts saved 1/)
   env.syncCatalog()
   assert.deepEqual(seen,['check','check','photo','finish','check','finish'])
+})
+
+
+test('new names are created only on finish, and imported drafts are left alone', async () => {
+  const {send,state} = setup()
+  const values = row.slice()
+  values[6] = ' Jacket '
+  values[7] = 'Allen   Solly'
+  const input = {id, row:values, action:'check'}
+  const preview = await (await send(input)).json()
+  assert.ok(preview.issues.includes('New brand · Allen Solly'))
+  assert.ok(preview.issues.includes('New category · Jacket'))
+  input.action = 'finish'
+  assert.equal((await send(input)).status,400)
+  assert.equal(state.categories.length + state.brands.length,0)
+  input.photos = [id + '.webp']
+  state.objects.set('catalog/' + input.photos[0], Buffer.from('photo'))
+  assert.equal((await send(input)).status,200)
+  assert.equal(state.product.category_id,state.categories[0].id)
+  assert.equal(state.product.brand_id,state.brands[0].id)
+  assert.equal(state.product.status,'draft')
+  assert.equal(state.brands[0].slug,'allen-solly')
+  values[7] = 'Replacement'
+  assert.equal((await send(input)).status,200)
+  assert.equal(state.brands.length,1)
+})
+
+test('manual Sheet import links the existing category and creates a new brand', async () => {
+  const {state,manual} = setup()
+  state.categories.push({id:'old',name:' SHIRT ',slug:'shirts'})
+  const form = new FormData()
+  const values = row.slice()
+  values[6] = 'Shirt'
+  values[7] = 'Nike'
+  values.forEach(cell=>form.append('cell',cell))
+  const image = await sharp({create:{width:20,height:20,channels:3,background:'blue'}}).png().toBuffer()
+  form.append('photo',new File([image],'photo.png',{type:'image/png'}))
+  const request = () => new Request(origin+'/api/admin/catalog', {method:'POST',headers:{origin},body:form})
+  assert.equal((await manual(request())).status,401)
+  assert.equal(state.brands.length,0)
+  state.admin = true
+  assert.equal((await manual(request())).status,200)
+  assert.equal(state.categories.length,1)
+  assert.equal(state.product.category_id,'old')
+  assert.equal(state.product.brand_id,state.brands[0].id)
+  assert.equal(state.brands[0].name,'Nike')
+})
+
+test('concurrent imports share IDs and slug collisions never attach the wrong brand', async () => {
+  const {db,state,lookups} = setup()
+  state.brands.push({name:'HM',id:'wrong',slug:'hm'})
+  const values = row.slice()
+  values[6] = 'ജേഴ്സി'
+  values[7] = 'H&M'
+  const planned = await lookups.catalogDraft(db,values)
+  const [a,b] = await Promise.all([lookups.linkNewNames(db,planned),lookups.linkNewNames(db,planned)])
+  assert.equal(a.category_id,b.category_id)
+  assert.equal(a.brand_id,b.brand_id)
+  assert.notEqual(a.brand_id,'wrong')
+  assert.equal(state.categories.length,1)
+  assert.ok(state.categories[0].slug)
+  assert.equal(state.brands.length,2)
+  values[7] = ' h&m '
+  assert.equal((await lookups.catalogDraft(db,values)).product.brand_id,a.brand_id)
+})
+
+test('lookup failures do not silently insert an unlinked product', async () => {
+  const {send,state} = setup()
+  const values = row.slice()
+  values[7] = 'Nike'
+  const input = {id, row:values, action:'finish', photos:[id+'.webp']}
+  state.objects.set('catalog/' + input.photos[0], Buffer.from('photo'))
+  state.fail = 'brands'
+  assert.equal((await send(input)).status,502)
+  assert.equal(state.product,null)
+  state.fail = null
+  assert.equal((await send(input)).status,200)
+  assert.equal(state.product.brand_id,state.brands[0].id)
 })

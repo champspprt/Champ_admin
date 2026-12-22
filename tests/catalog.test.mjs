@@ -47,3 +47,19 @@ test('prices and stable duplicate key', () => {
   copy[0] = ''
   assert.equal(draft(copy, [], []).validId, false)
 })
+
+test('ignore missing values and placeholders without creating fake catalog labels', () => {
+  for (const name of ['', '  ', 'None', 'n/A', ' NULL ', '-', 'Unknown', 'https://invalid.example', '=SUM(A1)']) {
+    const cells = row.slice()
+    cells[6] = cells[7] = name
+    const { product, additions } = draft(cells, [], [])
+    assert.equal(product.brand_id, null)
+    assert.equal(product.category_id, null)
+    assert.deepEqual(additions,{})
+  }
+  const cells = row.slice()
+  cells[7] = '  aLLeN   solly '
+  const mapped = draft(cells, [{name:'Allen Solly',id:'original'}], [])
+  assert.equal(mapped.product.brand_id,'original')
+  assert.deepEqual(mapped.additions, {category:'Shirt'})
+})

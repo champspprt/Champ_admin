@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { del, get, put } from '@vercel/blob'
 import sharp from 'sharp'
 import { restoreSparkle } from './catalog-sparkle'
@@ -36,31 +37,66 @@ export async function compressPhoto(bytes: Buffer, catalogSync = false) {
   throw Error('Could not compress image')
 }
 
+type ReportStage = (stage: 'blob-part-write' | 'blob-part-read' | 'photo-compress' | 'blob-photo-write') => void
+
+async function readPart(key: string) {
+  const item = await get(key, { access: 'private', useCache: false })
+  if (!item?.stream) throw Error('Missing photo segment')
+  // Blob reports size 0 when Content-Length is absent. Count the actual bytes.
+  const bytes = Buffer.alloc(chunk)
+  let offset = 0
+  const reader = item.stream.getReader()
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (offset + value.byteLength > chunk) {
+        await reader.cancel()
+        throw Error('Oversized photo segment')
+      }
+      bytes.set(value, offset)
+      offset += value.byteLength
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (offset !== chunk) throw Error('Incomplete photo segment')
+  return bytes
+}
+
 // Original chunks have a one-day expiry as a backstop if the sender disappears.
-export async function receivePart(bytes: Buffer, upload: string, part: number, size: number) {
+export async function receivePart(bytes: Buffer, upload: string, part: number, size: number, report?: ReportStage) {
   if (bytes.length !== Math.min(chunk, size - part * chunk) || !bytes.length)
     throw Error('Invalid image part')
   const count = Math.ceil(size / chunk)
   const keys = Array.from({ length: count - 1 }, (_, i) => 'catalog-inbox/' + upload + '/' + i)
   if (part < count - 1) {
-    await put(keys[part], bytes, { access: 'private', ttlDays: 1, allowOverwrite: true,
+    report?.('blob-part-write')
+    await put(keys[part], bytes, { access: 'private', ttlDays: 1, addRandomSuffix: false, allowOverwrite: true,
       contentType: 'application/octet-stream' })
     return null
   }
   const parts: Buffer[] = []
   for (const key of keys) {
-    const item = await get(key, { access: 'private', useCache: false })
-    if (!item?.stream || item.blob.size !== chunk) throw Error('Missing photo segment')
-    parts.push(Buffer.from(await new Response(item.stream).arrayBuffer()))
+    report?.('blob-part-read')
+    try {
+      parts.push(await readPart(key))
+    } catch {
+      // Retry only the failed read once before asking Apps Script to resend the photo.
+      await delay(500)
+      parts.push(await readPart(key))
+    }
   }
-  const image = await savePhoto(Buffer.concat([...parts, bytes]), true)
+  const image = await savePhoto(Buffer.concat([...parts, bytes]), true, report)
   if (keys.length) await del(keys).catch(() => console.warn('Temporary photo parts expire automatically'))
   return image
 }
 
-export async function savePhoto(bytes: Buffer, catalogSync = false) {
+export async function savePhoto(bytes: Buffer, catalogSync = false, report?: ReportStage) {
+  report?.('photo-compress')
   const photo = await compressPhoto(bytes, catalogSync)
   const name = crypto.randomUUID() + '.webp'
+  report?.('blob-photo-write')
   await put('catalog/' + name, photo, { access: 'private', contentType: 'image/webp' })
   return name
 }

@@ -103,7 +103,16 @@ function send_(key, data, bytes) {
     payload: bytes || JSON.stringify(data), followRedirects: false, muteHttpExceptions: true,
   })
   const code = response.getResponseCode()
-  if (code !== 200) throw Error('ACS Admin HTTP ' + code + '. Check sync key, Blob store and server settings.')
+  if (code !== 200) {
+    const step = bytes ? 'photo part ' + (data.part + 1) : data.action
+    let detail = ''
+    try {
+      const result = JSON.parse(response.getContentText())
+      if (/^[a-z-]{3,40}$/.test(result.stage || '') && /^[a-zA-Z0-9-]{3,24}$/.test(result.reason || ''))
+        detail = ' / ' + result.stage + ' / ' + result.reason
+    } catch { /* Gateway errors may return HTML. */ }
+    throw Error('ACS Admin HTTP ' + code + ' / ' + step + detail)
+  }
   return JSON.parse(response.getContentText())
 }
 

@@ -36,8 +36,9 @@ function setup() {
       objects.set(path, bytes)
     },
     async get(path) {
+      if (state.missOnce) { state.missOnce = false; return null }
       const data = objects.get(path)
-      return data && {stream: new Response(data).body, blob:{size:data.length}}
+      return data && {stream: new Response(data).body, blob:{size:state.noLength ? 0 : data.length}}
     },
     async head(path) { return {contentType:'image/webp', size:objects.get(path).length} },
     async del(paths) { for (const path of paths) objects.delete(path) },
@@ -110,6 +111,8 @@ test('private import through Vercel, same draft after interruption, media status
   const body=Buffer.concat([photo,Buffer.alloc(media.chunk)])
   const part={upload:id,part:0,size:body.length}
   assert.equal((await send(part,body.subarray(0,media.chunk))).status,200)
+  state.missOnce=true
+  state.noLength=true
   const result=await send({...part,part:1},body.subarray(media.chunk))
   const name=(await result.json()).photo
   assert.match(name,media.filePattern)
@@ -148,7 +151,11 @@ test('private import through Vercel, same draft after interruption, media status
 
 test('rejects missing segments, non-photos and incomplete rows before a product insert',async()=>{
   const {send,state,media}=setup()
-  assert.equal((await send({upload:id,part:1,size:media.chunk+2},Buffer.alloc(2))).status,502)
+  const last=()=>send({upload:id,part:1,size:media.chunk+2},Buffer.alloc(2))
+  assert.equal((await last()).status,502)
+  state.objects.set('catalog-inbox/'+id+'/0',Buffer.alloc(12))
+  assert.equal((await (await last()).json()).stage,'blob-part-read')
+  state.objects.clear()
   assert.equal((await send({upload:id,part:0,size:3},Buffer.from('bad'))).status,502)
   assert.equal((await send({action:'finish',id,row,photos:[]})).status,400)
   assert.equal(state.product,null)

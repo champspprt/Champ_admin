@@ -72,13 +72,14 @@ export default function CommandPalette() {
       item.category.toLowerCase().includes(query.toLowerCase())
   )
 
-  useEffect(() => {
+  const changeQuery = (value: string) => {
+    setQuery(value)
     setSelectedIndex(0)
-  }, [query])
+  }
 
   const handleSelect = (item: CommandItem) => {
     setOpen(false)
-    setQuery('')
+    changeQuery('')
     if (item.action === 'theme') {
       toggleTheme()
       return
@@ -144,7 +145,7 @@ export default function CommandPalette() {
                 name="command-search"
                 aria-label="Search commands"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => changeQuery(e.target.value)}
                 placeholder="Search pages, drops, or quick actions..."
                 className="w-full bg-transparent text-[15px] text-foreground placeholder:text-muted-foreground outline-none"
               />

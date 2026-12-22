@@ -31,7 +31,7 @@ async function call(data: object, bytes?: Blob): Promise<Result> {
   } catch {
     // A dropped response may hide a completed write. Only repeat status reads.
     if (!('action' in data && data.action === 'status'))
-      throw Error('No reply from ACS Admin. Check your connection and retry. Your queue is safe.')
+      throw Error('No reply from ACS Admin. Keep this tab open, check your connection and retry.')
     try {
       response = await send(data)
     } catch {

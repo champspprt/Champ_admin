@@ -136,9 +136,12 @@ export async function adminUpdateProduct(
   const now = new Date().toISOString()
   const supabase = await createAdminClient()
   
-  const updateData: any = { ...productData, updated_at: now }
-  if (payload.status === 'sold') updateData.sold_at = now
-  if (payload.status === 'archived') updateData.archived_at = now
+  const updateData = {
+    ...productData,
+    updated_at: now,
+    ...(payload.status === 'sold' && { sold_at: now }),
+    ...(payload.status === 'archived' && { archived_at: now }),
+  }
 
   const { data, error } = await supabase
     .from('products')

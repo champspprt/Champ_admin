@@ -31,7 +31,11 @@ const panel = 'min-w-0 border border-border rounded-2xl p-4 sm:p-6'
 export default function QuickUpload({ setupIssue, settings, owner }: Props) {
   const [managing, setManaging] = useState(false)
   const shared = !setupIssue && !managing
-  const [db, setDb] = useState<IDBDatabase>()
+  const [db, setDb] = useState<IDBDatabase | null>()
+  // A rejected local transaction must not prevent an online transfer. Retain the
+  // exact files and reserved IDs until the server confirms both destinations.
+  const [inTab, setInTab] = useState<Job>()
+  const sending = useRef(false)
   const [jobs, setJobs] = useState<QueueItem[]>([])
   const [target, setTarget] = useState<Destination>()
   // Access stays in this tab only. Never include it in a job, receipt or storage.
@@ -72,7 +76,11 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
           setDb(store)
         }
       })
-      .catch((error) => setProblem(explain(error)))
+      .catch(() => {
+        if (disposed) return
+        setDb(null)
+        setProblem('Local storage is unavailable. Only online uploads are possible. Keep this tab open.')
+      })
     return () => {
       disposed = true
       window.removeEventListener('online', status)
@@ -83,7 +91,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
 
   const [check, setCheck] = useState(0)
   useEffect(() => {
-    if (!shared || !db || !online || target) return
+    if (!shared || !online || target) return
     let current = true
     ownerDestination()
       .then((destination) => {
@@ -97,7 +105,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     return () => {
       current = false
     }
-  }, [shared, db, online, target, check])
+  }, [shared, online, target, check])
 
   // A different device may finish the owner setup while captures are queued.
   useEffect(() => {
@@ -125,16 +133,63 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     setUnavailable('')
   }
 
+  useEffect(() => {
+    if (!inTab) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [inTab])
+
   async function add(photos: File[], voice?: File) {
-    if (!db) throw new Error('Storage unavailable')
-    const created = Date.now()
-    const code =
-      'ACS-' +
-      created.toString(36).toUpperCase() +
-      '-' +
-      crypto.randomUUID().slice(0, 6).toUpperCase()
-    updateList(await enqueue(db, { code, created, photos, voice, target }))
-    toast.success('Queued on this device · ' + code)
+    if (sending.current) throw Error('Upload in progress.')
+    sending.current = true
+    try {
+      const created = Date.now()
+      const job = inTab ?? {
+        code: 'ACS-' + created.toString(36).toUpperCase() + '-' +
+          crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').slice(0, 6).toUpperCase(),
+        created, photos, voice, target,
+      }
+      if (!inTab && db) {
+        let row: QueueItem | undefined
+        try {
+          row = await enqueue(db, job)
+        } catch (error) {
+          // No fallback on an ID collision. Never associate different photos with that ID.
+          if (error instanceof DOMException && error.name === 'ConstraintError')
+            throw Error('Product ID already exists. Tap Next product to generate another.')
+          if (!online || !target) {
+            const reason = error instanceof DOMException && error.name === 'QuotaExceededError'
+              ? 'Device storage is full.' : 'Could not keep an offline copy.'
+            throw Error(reason + ' Keep this tab open and retry once Connected.')
+          }
+        }
+        if (row) {
+          updateList(row)
+          toast.success('Queued on this device · ' + row.code)
+          return
+        }
+      }
+      if (!online || !target)
+        throw Error('Keep this tab open and retry when Drive & Sheets are connected.')
+
+      setInTab(job)
+      const checkpoint = async (partial: Job) => setInTab(partial)
+      const saved = directToken
+        ? await syncJob(directToken, target, job, checkpoint)
+        : await relaySync(target, job, checkpoint)
+      const receipt = { code: job.code, created: job.created, photos: [], saved, target }
+      // A failed local history write cannot undo a verified Drive + Sheet upload.
+      if (db) await persist(db, receipt).catch(() => undefined)
+      updateList(receipt)
+      setInTab(undefined)
+      toast.success('Saved to Drive & Sheets · ' + job.code)
+    } finally {
+      sending.current = false
+    }
   }
 
   useEffect(() => {
@@ -243,7 +298,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
           ) : (
             <Cloud size={16} />
           )}
-          {!online ? 'Offline' : target ? 'Connected' : 'On device'}
+          {!online ? 'Offline' : target ? 'Connected' : db === null ? 'Online only' : 'On device'}
         </span>
       </div>
       {problem && (
@@ -253,11 +308,21 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
       )}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.25fr_1fr] items-start">
         <div className={panel}>
-          {db ? <Capture add={add} /> : <p>Opening device storage…</p>}
+          {db === undefined ? <p>Opening device storage…</p> : (
+            <Capture
+              add={add}
+              inTab={inTab?.code}
+              onEdit={() => {
+                if (confirm('Stop retrying ' + inTab?.code + '? Check Drive and Sheets before sending as a new product.'))
+                  setInTab(undefined)
+              }}
+            />
+          )}
           <p className="text-xs text-foreground/65 mt-3 leading-5">
             {target && online
               ? 'Keep this page open until Drive and the spreadsheet both confirm the upload.'
-              : 'Next queues on this device until Drive and Sheets are ready.'}{' '}
+              : !db || inTab ? 'Keep this tab open until you can upload online.'
+                : 'Next queues on this device until Drive and Sheets are ready.'}{' '}
             Nothing is published to the shop.
           </p>
         </div>
@@ -309,13 +374,13 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                     </div>
                   </>
                 ) : !online ? (
-                  <p>Offline · Uploads will resume when you reconnect.</p>
+                  <p>Offline · {db && !inTab ? 'Queued uploads resume when you reconnect.' : 'Keep this tab open and retry when online.'}</p>
                 ) : unavailable ? (
                   <>
-                    <p role="alert">{unavailable} Uploads stay queued on this device.</p>
+                    <p role="alert">{unavailable} {db && !inTab ? 'Uploads stay queued on this device.' : 'Keep this tab open.'}</p>
                     <button
                       className="quick-control w-full bg-secondary"
-                      disabled={!db}
+                      disabled={db === undefined}
                       onClick={() => {
                         setUnavailable('')
                         setCheck((n) => n + 1)
@@ -331,7 +396,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                   <button
                     type="button"
                     className="quick-control w-full border border-border disabled:opacity-50"
-                    disabled={!!active}
+                    disabled={!!active || !!inTab}
                     onClick={() => {
                       if (running.current) return
                       setDirectToken('')
@@ -378,7 +443,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
                     </div>
                     <button
                       aria-label={'Remove local record ' + j.code}
-                      disabled={!!active}
+                      disabled={!!active || !!inTab}
                       className="p-2 text-foreground/60 disabled:opacity-30"
                       onClick={() => remove(j)}
                     >

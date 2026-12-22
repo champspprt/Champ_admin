@@ -3,6 +3,8 @@ import { isAdminAuthenticated } from '@/lib/auth'
 import { adminGetStorageUsage, adminGetVercelBlobUsage } from '@/lib/data/storage'
 import { AlertTriangle, Database, ExternalLink, HardDrive } from 'lucide-react'
 import StorageFileManager from '@/components/admin/StorageFileManager'
+import VercelBlobExplorer from '@/components/admin/VercelBlobExplorer'
+import StorageTabs from '@/components/admin/StorageTabs'
 
 export const revalidate = 0
 
@@ -40,29 +42,72 @@ export default async function AdminStoragePage() {
   const blobPct = Math.min((blobUsage.totalBytes / ONE_GB) * 100, 100)
   const highWarning = supabasePct >= 80 || (blobUsage.configured && blobPct >= 80)
 
+  const supabasePanel = (
+    <div className="space-y-5">
+      <section className="rounded-xl bg-card border border-border overflow-hidden">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-border">
+          <h2 className="text-[14px] font-semibold">Supabase buckets</h2>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[460px]">
+            <thead>
+              <tr className="border-b border-border text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <th className="px-4 sm:px-5 py-3">Bucket</th>
+                <th className="px-4 sm:px-5 py-3">Files</th>
+                <th className="px-4 sm:px-5 py-3 text-right">Size</th>
+                <th className="px-4 sm:px-5 py-3 text-right">Share</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border text-[13px]">
+              {storageUsage.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-5 py-8 text-center text-muted-foreground">
+                    No buckets detected.
+                  </td>
+                </tr>
+              ) : (
+                storageUsage.map((bucket) => {
+                  const pct = supabaseBytes > 0 ? (bucket.total_size_bytes / supabaseBytes) * 100 : 0
+                  return (
+                    <tr key={bucket.bucket_id} className="hover:bg-secondary/40 transition-colors">
+                      <td className="px-4 sm:px-5 py-3 font-medium">{bucket.bucket_id}</td>
+                      <td className="px-4 sm:px-5 py-3 text-muted-foreground tabular-nums">
+                        {bucket.file_count}
+                      </td>
+                      <td className="px-4 sm:px-5 py-3 text-right font-mono-num font-medium">
+                        {formatBytes(bucket.total_size_bytes)}
+                      </td>
+                      <td className="px-4 sm:px-5 py-3 text-right text-muted-foreground tabular-nums">
+                        {pct.toFixed(1)}%
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <StorageFileManager />
+    </div>
+  )
+
   return (
     <div className="space-y-6 acs-view-enter">
-      {/* Minimal Header */}
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-[26px] sm:text-[32px] font-semibold leading-tight">
             Storage
           </h1>
           <p className="text-[13.5px] text-muted-foreground mt-1">
-            Live usage for Supabase Storage and Vercel Blob.
+            Monitor usage and browse images across Vercel Blob and Supabase.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <a
-            href="https://supabase.com/dashboard"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card hover:bg-secondary text-[12.5px] font-medium transition-colors"
-          >
-            <span>Supabase</span>
-            <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
-          </a>
           <a
             href="https://vercel.com/dashboard/usage"
             target="_blank"
@@ -72,10 +117,18 @@ export default async function AdminStoragePage() {
             <span>Vercel Usage</span>
             <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
           </a>
+          <a
+            href="https://supabase.com/dashboard"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-border bg-card hover:bg-secondary text-[12.5px] font-medium transition-colors"
+          >
+            <span>Supabase</span>
+            <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
+          </a>
         </div>
       </div>
 
-      {/* Warning banner only when >= 80% */}
       {highWarning && (
         <div
           role="alert"
@@ -83,54 +136,13 @@ export default async function AdminStoragePage() {
         >
           <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            Storage is above <strong>80%</strong> of the 1 GB free tier. Clean up unused images or review your plan before uploads fail.
+            Storage is above <strong>80%</strong> of the 1 GB free tier. Clean up unused images before uploads fail.
           </p>
         </div>
       )}
 
       {/* Side-by-side Live Provider Monitor */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Supabase Storage */}
-        <section className="rounded-xl bg-card border border-border p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[13.5px] font-semibold">
-              <Database className="w-4 h-4 text-muted-foreground" />
-              <span>Supabase Storage</span>
-            </div>
-            <span className="text-[12px] text-muted-foreground tabular-nums">
-              {supabaseFiles.toLocaleString('en-IN')} files
-            </span>
-          </div>
-
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="font-mono-num text-[28px] font-semibold tracking-tight leading-none">
-              {formatBytes(supabaseBytes)}
-            </span>
-            <span className="text-[12.5px] text-muted-foreground tabular-nums">
-              {supabasePct.toFixed(1)}% of 1 GB
-            </span>
-          </div>
-
-          <div
-            role="progressbar"
-            aria-label="Supabase storage usage"
-            aria-valuenow={Math.round(supabasePct)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-2 w-full rounded-full bg-secondary overflow-hidden"
-          >
-            <div
-              className={`h-full rounded-full transition-[width] duration-300 ${barColor(supabasePct)}`}
-              style={{ width: `${supabasePct}%` }}
-            />
-          </div>
-
-          <p className="text-[12px] text-muted-foreground">
-            {storageUsage.length} {storageUsage.length === 1 ? 'bucket' : 'buckets'} active
-          </p>
-        </section>
-
-        {/* Vercel Blob Storage */}
         <section className="rounded-xl bg-card border border-border p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[13.5px] font-semibold">
@@ -184,57 +196,54 @@ export default async function AdminStoragePage() {
             </>
           )}
         </section>
+
+        <section className="rounded-xl bg-card border border-border p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13.5px] font-semibold">
+              <Database className="w-4 h-4 text-muted-foreground" />
+              <span>Supabase Storage</span>
+            </div>
+            <span className="text-[12px] text-muted-foreground tabular-nums">
+              {supabaseFiles.toLocaleString('en-IN')} files
+            </span>
+          </div>
+
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-mono-num text-[28px] font-semibold tracking-tight leading-none">
+              {formatBytes(supabaseBytes)}
+            </span>
+            <span className="text-[12.5px] text-muted-foreground tabular-nums">
+              {supabasePct.toFixed(1)}% of 1 GB
+            </span>
+          </div>
+
+          <div
+            role="progressbar"
+            aria-label="Supabase storage usage"
+            aria-valuenow={Math.round(supabasePct)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-2 w-full rounded-full bg-secondary overflow-hidden"
+          >
+            <div
+              className={`h-full rounded-full transition-[width] duration-300 ${barColor(supabasePct)}`}
+              style={{ width: `${supabasePct}%` }}
+            />
+          </div>
+
+          <p className="text-[12px] text-muted-foreground">
+            {storageUsage.length} {storageUsage.length === 1 ? 'bucket' : 'buckets'} active
+          </p>
+        </section>
       </div>
 
-      {/* Supabase Buckets Breakdown */}
-      <section className="rounded-xl bg-card border border-border overflow-hidden">
-        <div className="px-4 sm:px-5 py-3.5 border-b border-border">
-          <h2 className="text-[14px] font-semibold">Supabase buckets</h2>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[460px]">
-            <thead>
-              <tr className="border-b border-border text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                <th className="px-4 sm:px-5 py-3">Bucket</th>
-                <th className="px-4 sm:px-5 py-3">Files</th>
-                <th className="px-4 sm:px-5 py-3 text-right">Size</th>
-                <th className="px-4 sm:px-5 py-3 text-right">Share</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border text-[13px]">
-              {storageUsage.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-5 py-8 text-center text-muted-foreground">
-                    No buckets detected.
-                  </td>
-                </tr>
-              ) : (
-                storageUsage.map((bucket) => {
-                  const pct = supabaseBytes > 0 ? (bucket.total_size_bytes / supabaseBytes) * 100 : 0
-                  return (
-                    <tr key={bucket.bucket_id} className="hover:bg-secondary/40 transition-colors">
-                      <td className="px-4 sm:px-5 py-3 font-medium">{bucket.bucket_id}</td>
-                      <td className="px-4 sm:px-5 py-3 text-muted-foreground tabular-nums">
-                        {bucket.file_count}
-                      </td>
-                      <td className="px-4 sm:px-5 py-3 text-right font-mono-num font-medium">
-                        {formatBytes(bucket.total_size_bytes)}
-                      </td>
-                      <td className="px-4 sm:px-5 py-3 text-right text-muted-foreground tabular-nums">
-                        {pct.toFixed(1)}%
-                      </td>
-                    </tr>
-                  )
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Existing Supabase File Explorer */}
-      <StorageFileManager />
+      {/* Unified Tabbed Media Explorer */}
+      <StorageTabs
+        vercelCount={blobUsage.fileCount}
+        supabaseCount={supabaseFiles}
+        vercelContent={<VercelBlobExplorer />}
+        supabaseContent={supabasePanel}
+      />
     </div>
   )
 }

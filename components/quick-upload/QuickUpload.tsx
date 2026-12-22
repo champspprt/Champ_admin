@@ -413,7 +413,7 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
     : 0
 
   return (
-    <div className="mx-auto max-w-[600px] acs-view-enter">
+    <div className="mx-auto max-w-[920px] acs-view-enter">
       {/* Minimal Header: title + status + More toggle */}
       <div className="flex items-center justify-between gap-2 mb-5">
         <h1 className="text-2xl sm:text-[32px] font-semibold tracking-tight">Quick upload</h1>

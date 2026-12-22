@@ -16,6 +16,8 @@ import {
 import Image from 'next/image'
 import { validFile } from '@/lib/quick-upload/google'
 
+const VOICE_CHECKLIST = ['Name', 'Brand', 'Size', 'Price', 'Condition', 'Color / Flaws']
+
 function useFileUrl(file: File | undefined) {
   const [url, setUrl] = useState('')
   useEffect(() => {
@@ -49,8 +51,8 @@ function Photo({
   return (
     <div
       className={
-        'relative rounded-xl overflow-hidden bg-secondary border-2 ' +
-        (index ? 'border-transparent' : 'border-foreground')
+        'relative rounded-xl overflow-hidden bg-secondary border-2 transition-colors ' +
+        (index ? 'border-transparent hover:border-border' : 'border-[#cdf950]')
       }
     >
       <button
@@ -73,23 +75,28 @@ function Photo({
         ) : (
           <span className="text-xs block break-all px-1">{file.name}</span>
         )}
-        <span className="absolute bottom-1.5 left-1.5 flex gap-1 items-center rounded-md bg-black/75 text-white px-2 py-1 text-xs font-semibold">
+        <span
+          className={
+            'absolute bottom-1.5 left-1.5 flex gap-1 items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ' +
+            (index ? 'bg-black/70 text-white' : 'bg-[#cdf950] text-[#0f120e]')
+          }
+        >
           {index ? (
             '+' + index
           ) : (
             <>
-              <Check size={12} /> Main
+              <Check size={11} strokeWidth={3} /> Main
             </>
           )}
         </span>
       </button>
       <button
         type="button"
-        className="absolute top-1 right-1 rounded-full p-2 bg-white text-black shadow"
+        className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full grid place-items-center bg-black/65 text-white backdrop-blur-sm transition-opacity hover:bg-black/85 active:scale-90"
         onClick={remove}
         aria-label={'Remove photo ' + (index + 1)}
       >
-        <X size={15} />
+        <X size={14} />
       </button>
     </div>
   )
@@ -114,6 +121,7 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
   const sound = useRef<HTMLInputElement>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const alive = useRef(true)
+
   useEffect(() => {
     alive.current = true
     return () => {
@@ -121,6 +129,7 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
       recorder.current?.stream.getTracks().forEach((t) => t.stop())
     }
   }, [])
+
   useEffect(() => {
     if (mode !== 'recording') return
     const start = Date.now()
@@ -142,8 +151,6 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
         return setError('Choose a supported ' + kind + ' file up to 30 MB each.')
       if (kind === 'image' && photos.length + files.length > 12)
         return setError('Choose up to 12 photos per product.')
-      // Mobile pickers can revoke a temporary file when the input is cleared.
-      // Make an independent copy while the original selection is still active.
       const copies: File[] = []
       for (const file of files) {
         const bytes = await file.arrayBuffer()
@@ -153,9 +160,11 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
       if (kind === 'audio') setVoice(copies[0])
       else setPhotos((prev) => [...prev, ...copies])
     } catch {
-      setError(kind === 'image'
-        ? 'Could not read the photo. Save it to your phone and select it from Gallery.'
-        : 'Could not read the voice file. Download it to your phone and attach it again.')
+      setError(
+        kind === 'image'
+          ? 'Could not read the photo. Save it to your phone and select it from Gallery.'
+          : 'Could not read the voice file. Download it to your phone and attach it again.'
+      )
     } finally {
       input.value = ''
       setMode('idle')
@@ -175,7 +184,7 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
         return
       }
       const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus'].find((t) =>
-        MediaRecorder.isTypeSupported(t),
+        MediaRecorder.isTypeSupported(t)
       )
       const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
       recorder.current = rec
@@ -210,7 +219,10 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
       setError('Allow microphone access, or attach an audio file.')
     }
   }
-  const resumeUpload = useEffectEvent(() => { void next() })
+
+  const resumeUpload = useEffectEvent(() => {
+    void next()
+  })
   useEffect(() => {
     if (resume && mode === 'idle') resumeUpload()
   }, [resume, mode])
@@ -232,12 +244,16 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
   }
 
   return (
-    <section className="space-y-5 min-w-0">
+    <section className="min-w-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1.18fr)_minmax(0,1fr)] gap-5 lg:gap-7 items-start">
+      {/* Left: Photos */}
       <fieldset disabled={mode !== 'idle' || !!inTab} className="space-y-3 min-w-0">
-        <legend className="w-full flex items-center justify-between font-bold text-base">
-          Product photos{' '}
-          <span className="text-xs text-foreground/60 font-medium">{photos.length} / 12</span>
+        <legend className="w-full flex items-center justify-between text-sm font-semibold">
+          <span>Photos</span>
+          <span className="text-xs text-muted-foreground font-normal tabular-nums">
+            {photos.length} / 12
+          </span>
         </legend>
+
         <input
           ref={camera}
           type="file"
@@ -256,9 +272,10 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
           aria-label="Choose product photos"
           onChange={(e) => choose(e.target, 'image')}
         />
+
         {photos.length > 0 && (
-          <>
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
               {photos.map((f, i) => (
                 <Photo
                   key={f.name + f.lastModified + f.size + i}
@@ -269,130 +286,185 @@ export default function Capture({ add, inTab, onEdit, resume }: CaptureProps) {
                 />
               ))}
             </div>
-            <p className="text-xs text-foreground/65">
-              Tap a photo to choose which one Gemini should edit.
+            <p className="text-xs text-muted-foreground">
+              Tap any photo to set it as <strong>Main</strong>.
             </p>
-          </>
+          </div>
         )}
-        <div className={'grid grid-cols-2 gap-3 ' + (!photos.length ? 'h-32' : 'h-12')}>
+
+        <div className={'grid grid-cols-2 gap-2.5 ' + (!photos.length ? 'min-h-[144px]' : 'h-12')}>
           <button
+            type="button"
             className={
-              'quick-control bg-foreground text-background ' + (!photos.length ? 'flex-col' : '')
+              'quick-control rounded-xl bg-foreground text-background transition-all active:scale-[0.98] ' +
+              (!photos.length ? 'flex-col h-full gap-2' : 'h-12')
             }
             onClick={() => camera.current?.click()}
           >
-            <Camera size={photos.length ? 18 : 26} />
-            Camera
+            <Camera size={photos.length ? 18 : 24} />
+            <span>Camera</span>
           </button>
           <button
+            type="button"
             className={
-              'quick-control border border-dashed border-foreground/40 bg-secondary/50 ' +
-              (!photos.length ? 'flex-col' : '')
+              'quick-control rounded-xl border border-dashed border-foreground/30 bg-secondary/40 hover:bg-secondary/70 transition-all active:scale-[0.98] ' +
+              (!photos.length ? 'flex-col h-full gap-2' : 'h-12')
             }
             onClick={() => gallery.current?.click()}
           >
-            <ImagePlus size={photos.length ? 18 : 26} />
-            Gallery
+            <ImagePlus size={photos.length ? 18 : 24} />
+            <span>Gallery</span>
           </button>
         </div>
+
         {!photos.length && (
-          <p className="text-xs text-foreground/60">
-            The first photo is for editing. Add other angles or labels if needed.
+          <p className="text-xs text-muted-foreground leading-5">
+            First photo becomes the main cover. Add angles, size tag, or flaw shots.
           </p>
         )}
       </fieldset>
-      <div className="border-t border-border pt-4 space-y-3">
-        <div className="flex items-baseline justify-between">
-          <h3 className="font-bold">Voice note</h3>
-          <span className="text-xs text-foreground/60">Optional · 5 min recording</span>
-        </div>
-        {voice && audio && (
-          <div className="flex gap-2 items-center">
-            <audio src={audio} controls className="w-0 min-w-0 flex-1 h-11" />
+
+      {/* Right: Voice Note + Reminder + Submit */}
+      <div className="space-y-4 border-t border-border pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7 min-w-0">
+        <div className="space-y-3">
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-sm font-semibold">Voice note</h3>
+            <span className="text-xs text-muted-foreground">Optional · 5 min max</span>
+          </div>
+
+          {/* Voice Reminder Checklist */}
+          <div className="rounded-xl bg-secondary/50 border border-border p-3 space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Say in voice note
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {VOICE_CHECKLIST.map((item) => (
+                <span
+                  key={item}
+                  className="inline-flex items-center px-2 py-0.5 rounded-md bg-card border border-border text-[11.5px] font-medium text-foreground"
+                >
+                  {item}
+                </span>
+              ))}
+            </div>
+            <p className="text-[11.5px] text-muted-foreground leading-relaxed">
+              e.g. “Nike Dunk Low, UK 9, ₹9500, excellent, box undu”
+            </p>
+          </div>
+
+          {voice && audio && (
+            <div className="flex gap-2 items-center rounded-xl bg-secondary/40 border border-border px-2 py-1.5">
+              <audio src={audio} controls className="w-0 min-w-0 flex-1 h-10" />
+              <button
+                type="button"
+                disabled={mode !== 'idle' || !!inTab}
+                onClick={() => setVoice(undefined)}
+                aria-label="Delete audio"
+                className="w-9 h-9 rounded-lg grid place-items-center text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
+              >
+                <Trash2 size={17} />
+              </button>
+            </div>
+          )}
+
+          <div className="flex gap-2.5">
+            <input
+              ref={sound}
+              type="file"
+              hidden
+              accept="audio/*"
+              aria-label="Choose voice file"
+              onChange={(e) => choose(e.target, 'audio')}
+            />
+            {mode === 'recording' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (recorder.current?.state === 'recording') {
+                    setMode('stopping')
+                    recorder.current.stop()
+                  }
+                }}
+                className="quick-control flex-1 h-12 rounded-xl bg-red-600 text-white active:scale-[0.98]"
+              >
+                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                <Square size={13} fill="currentColor" />
+                <span className="tabular-nums">
+                  Stop · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="quick-control flex-1 h-12 rounded-xl bg-secondary border border-border hover:bg-secondary/80 active:scale-[0.98]"
+                disabled={mode !== 'idle' || !!inTab}
+                onClick={record}
+              >
+                <Mic size={17} />
+                <span>{mode === 'starting' ? 'Connecting…' : voice ? 'Record again' : 'Record'}</span>
+              </button>
+            )}
             <button
+              type="button"
+              className="quick-control h-12 rounded-xl border border-border bg-card hover:bg-secondary px-4 active:scale-[0.98]"
               disabled={mode !== 'idle' || !!inTab}
-              onClick={() => setVoice(undefined)}
-              aria-label="Delete audio"
-              className="p-3 text-red-500"
+              onClick={() => sound.current?.click()}
             >
-              <Trash2 size={18} />
+              <Paperclip size={16} />
+              <span>Attach</span>
             </button>
           </div>
+        </div>
+
+        {mode === 'reading' && (
+          <p role="status" className="text-xs text-muted-foreground flex items-center gap-2">
+            <LoaderCircle size={14} className="animate-spin" /> Preparing files…
+          </p>
         )}
-        <div className="flex gap-2">
-          <input
-            ref={sound}
-            type="file"
-            hidden
-            accept="audio/*"
-            aria-label="Choose voice file"
-            onChange={(e) => choose(e.target, 'audio')}
-          />
-          {mode === 'recording' ? (
-            <button
-              onClick={() => {
-                if (recorder.current?.state === 'recording') {
-                  setMode('stopping')
-                  recorder.current.stop()
-                }
-              }}
-              className="quick-control flex-1 bg-red-600 text-white"
-            >
-              <Square size={14} fill="currentColor" /> Stop · {Math.floor(seconds / 60)}:
-              {String(seconds % 60).padStart(2, '0')}
-            </button>
+
+        {inTab && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-1.5 text-xs" role="status">
+            <p>No offline copy. Keep this tab open until Drive and Sheets confirm {inTab}.</p>
+            {mode === 'idle' && (
+              <button
+                type="button"
+                className="font-semibold underline underline-offset-2"
+                onClick={() => {
+                  setError('')
+                  onEdit()
+                }}
+              >
+                Return to editing
+              </button>
+            )}
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="text-xs text-red-500 leading-relaxed">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={next}
+          disabled={!photos.length || mode !== 'idle'}
+          className="lime-btn w-full !min-h-[52px] !rounded-xl !text-sm disabled:opacity-45 transition-all active:scale-[0.98]"
+        >
+          {mode === 'saving' ? (
+            <>
+              <LoaderCircle size={18} className="animate-spin" />
+              <span>{inTab ? 'Uploading…' : 'Saving…'}</span>
+            </>
           ) : (
-            <button
-              className="quick-control flex-1 bg-secondary"
-              disabled={mode !== 'idle' || !!inTab}
-              onClick={record}
-            >
-              <Mic size={18} />
-              {mode === 'starting' ? 'Connecting…' : voice ? 'Record again' : 'Record voice'}
-            </button>
+            <>
+              <span>{inTab ? 'Retry upload' : 'Next product'}</span>
+              <ArrowRight size={18} />
+            </>
           )}
-          <button
-            className="quick-control border border-border px-4"
-            disabled={mode !== 'idle' || !!inTab}
-            onClick={() => sound.current?.click()}
-          >
-            <Paperclip size={17} />
-            Attach
-          </button>
-        </div>
-        <p className="text-xs leading-5 text-foreground/65">
-          Say the name, price and size in Malayalam or English.
-        </p>
+        </button>
       </div>
-      {mode === 'reading' && <p role="status">Preparing files…</p>}
-      {inTab && (
-        <div className="space-y-2 text-sm" role="status">
-          <p>No offline copy. Keep this tab open until Drive and Sheets confirm {inTab}.</p>
-          {mode === 'idle' && (
-            <button type="button" className="underline" onClick={() => { setError(''); onEdit() }}>
-              Return to editing
-            </button>
-          )}
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-red-500">
-          {error}
-        </p>
-      )}
-      <button
-        onClick={next}
-        disabled={!photos.length || mode !== 'idle'}
-        className="lime-btn w-full !min-h-14 disabled:opacity-50"
-      >
-        {mode === 'saving' ? (
-          <><LoaderCircle className="animate-spin" />{inTab ? 'Uploading…' : 'Saving…'}</>
-        ) : (
-          <>
-            {inTab ? 'Retry upload' : 'Next product'} <ArrowRight size={19} />
-          </>
-        )}
-      </button>
     </section>
   )
 }

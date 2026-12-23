@@ -21,7 +21,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ name: stri
     if (!admin) {
       const db = await createClient()
       const { data, error } = await db.from('product_images').select('products!inner(status)')
-        .eq('r2_key', blobKey(name)).eq('products.status', 'available').limit(1).maybeSingle()
+        .eq('r2_key', blobKey(name)).in('products.status', ['available', 'reserved', 'sold']).limit(1).maybeSingle()
       const product = Array.isArray(data?.products) ? data.products[0] : data?.products
       if (error || !canView(admin, product?.status)) return missing()
     }

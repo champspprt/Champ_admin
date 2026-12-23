@@ -9,7 +9,7 @@ export const blobKey = (name: string) => 'blob:catalog/' + name
 export const mediaUrl = (origin: string, name: string) => origin + '/api/catalog-media/' + name
 
 export function canView(isAdmin: boolean, status?: string) {
-  return isAdmin || status === 'available'
+  return isAdmin || status === 'available' || status === 'reserved' || status === 'sold'
 }
 
 export async function compressPhoto(bytes: Buffer, catalogSync = false) {

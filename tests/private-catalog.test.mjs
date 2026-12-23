@@ -63,6 +63,7 @@ function setup() {
       }
       return {
         eq(k, v) { this[k]=v; return this },
+        in(k, v) { this.inFilter = { k, v }; return this },
         limit() { return this },
         single() { return {data: state.product} },
         select() { this.data = state.images; return this },
@@ -74,7 +75,11 @@ function setup() {
         maybeSingle() {
           if (table==='products') return {data:state.product && {...state.product,product_images:state.images}}
           const match = state.images.find(x => x.r2_key === this.r2_key)
-          return {data:match && {products:{status:state.product.status}}}
+          if (!match) return {data: null}
+          if (this.inFilter?.k === 'products.status' && !this.inFilter.v.includes(state.product.status)) {
+            return {data: null}
+          }
+          return {data:{products:{status:state.product.status}}}
         },
       }
     },
@@ -140,7 +145,11 @@ test('private import through Vercel, same draft after interruption, media status
   state.product.status='available'
   assert.equal((await view(name)).status,200)
   assert.equal((await (await send(input)).json()).existing,true)
-  for(const status of ['draft','reserved','archived','sold']){
+  for(const status of ['available','reserved','sold']){
+    state.product.status=status
+    assert.equal((await view(name)).status,200)
+  }
+  for(const status of ['draft','archived']){
     state.product.status=status
     assert.equal((await view(name)).status,404)
   }

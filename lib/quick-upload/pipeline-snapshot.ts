@@ -1,7 +1,7 @@
 import { headers } from 'next/headers'
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/server'
-import { callScript, scriptConfig } from './script'
+import { callScript, scriptConfig, ScriptError } from './script'
 import { ownerStore } from './owner'
 import { uploadHistory } from './google'
 import { readPipelineRows } from './pipeline'
@@ -114,8 +114,22 @@ export async function loadPipelineSnapshot(userId: string): Promise<Snapshot> {
       )
     }
   } else {
+    const reason = google.reason
+    const detail =
+      reason instanceof ScriptError
+        ? reason.message
+        : reason instanceof Error &&
+            ['Configuration', 'Wrong sheet'].includes(reason.message)
+          ? reason.message === 'Wrong sheet'
+            ? 'ACS_UPLOAD_FOLDER_ID / ACS_UPLOAD_SHEET_ID in Vercel do not match the Apps Script IDs.'
+            : 'Check ACS_SCRIPT_URL and ACS_SCRIPT_SECRET in Vercel.'
+          : reason instanceof z.ZodError
+            ? 'Apps Script tracking response format did not match expected fields.'
+            : ''
     snapshot.warnings.push(
-      'Shared sheet status unavailable. Showing database & pipeline statuses.',
+      detail
+        ? `Shared sheet status unavailable: ${detail} Showing database & pipeline statuses.`
+        : 'Shared sheet status unavailable. Showing database & pipeline statuses.',
     )
   }
 

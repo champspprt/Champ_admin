@@ -14,6 +14,7 @@ import {
 import { callScript, scriptConfig, ScriptError } from '@/lib/quick-upload/script'
 import { uploadConfig } from '@/lib/quick-upload/config'
 import { ownerStore, SetupError } from '@/lib/quick-upload/owner'
+import { detectDeviceLabel, recordPipelineEvent } from '@/lib/quick-upload/pipeline'
 
 export const maxDuration = 60
 const reply = (data: object, status = 200) =>
@@ -134,7 +135,16 @@ async function scriptUpload(
   const count = data.files.length + 1
   if (data.action === 'reserve') {
     const result = await callScript(url, secret, data)
-    return reply(z.object({ ids: z.array(id).length(count) }).parse(result))
+    const parsed = z.object({ ids: z.array(id).length(count) }).parse(result)
+    await recordPipelineEvent({
+      code: data.code,
+      stage: 'uploading',
+      source_device: detectDeviceLabel(req.headers.get('user-agent')),
+      photo_count: data.files.filter((f) => f.type.startsWith('image/')).length,
+      has_voice: data.files.some((f) => f.type.startsWith('audio/')),
+      drive_folder_url: 'https://drive.google.com/drive/folders/' + parsed.ids[0],
+    })
+    return reply(parsed)
   }
   const ids = data.ids
   if (!ids || ids.length !== count || new Set(ids).size !== count)
@@ -157,6 +167,16 @@ async function scriptUpload(
     main: z.literal(main), folder: z.literal(folder), audio: z.literal(audio),
     extras: z.array(z.string()).length(extras.length).refine(a => a.every((v, i) => v === extras[i])),
   }) }).parse(result)
+  await recordPipelineEvent({
+    code: data.code,
+    stage: 'uploaded',
+    source_device: detectDeviceLabel(req.headers.get('user-agent')),
+    photo_count: 1 + extras.length,
+    has_voice: Boolean(audio),
+    drive_folder_url: saved.folder,
+    uploaded_at: new Date().toISOString(),
+    last_error: null,
+  })
   return reply({ saved })
 }
 
@@ -191,13 +211,35 @@ export async function POST(req: NextRequest) {
       return fail('This product belongs to a different upload destination.', 409)
     const token = await store.access(connection)
     if (data.action === 'status') return reply({ target })
-    if (data.action === 'reserve')
-      return reply({ ids: await reserveIds(token, data.files.length + 1) })
+    if (data.action === 'reserve') {
+      const ids = await reserveIds(token, data.files.length + 1)
+      await recordPipelineEvent({
+        code: data.code,
+        stage: 'uploading',
+        source_device: detectDeviceLabel(req.headers.get('user-agent')),
+        photo_count: data.files.filter((f) => f.type.startsWith('image/')).length,
+        has_voice: data.files.some((f) => f.type.startsWith('audio/')),
+        drive_folder_url: 'https://drive.google.com/drive/folders/' + ids[0],
+      })
+      return reply({ ids })
+    }
     const ids = data.ids
     if (!ids || ids.length !== data.files.length + 1 || new Set(ids).size !== ids.length)
       return fail('Check the reserved Drive IDs.')
-    if (data.action === 'finish')
-      return reply({ saved: await finishBatch(token, target, { ...data, ids }) })
+    if (data.action === 'finish') {
+      const saved = await finishBatch(token, target, { ...data, ids })
+      await recordPipelineEvent({
+        code: data.code,
+        stage: 'uploaded',
+        source_device: detectDeviceLabel(req.headers.get('user-agent')),
+        photo_count: 1 + saved.extras.length,
+        has_voice: Boolean(saved.audio),
+        drive_folder_url: saved.folder,
+        uploaded_at: new Date().toISOString(),
+        last_error: null,
+      })
+      return reply({ saved })
+    }
     const sessions = await beginBatch(token, target, { ...data, ids })
     return issueTickets(data, sessions, store.secret, binding)
   } catch (error) {

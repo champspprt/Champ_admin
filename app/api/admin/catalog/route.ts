@@ -3,6 +3,7 @@ import { isAdminAuthenticated } from '@/lib/auth'
 import { createAdminClient } from '@/lib/supabase/server'
 import { columns, draft } from '@/lib/catalog'
 import { catalogDraft, linkNewNames } from '@/lib/data/catalog-lookups'
+import { recordPipelineEvent } from '@/lib/quick-upload/pipeline'
 import { z } from 'zod'
 
 export const maxDuration = 60
@@ -46,6 +47,19 @@ export async function POST(request: Request) {
       )
       if (attached.error) throw attached.error
     }
+    await recordPipelineEvent(
+      {
+        code: row.data[0],
+        stage: 'draft',
+        title: linked.title || null,
+        photo_count: paths.length,
+        catalog_sync_status: 'SYNCED',
+        product_id: created,
+        db_imported_at: new Date().toISOString(),
+        last_error: null,
+      },
+      db,
+    )
     return Response.json({ id: created })
   } catch (error) {
     if (created) {

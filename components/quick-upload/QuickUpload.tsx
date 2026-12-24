@@ -15,6 +15,7 @@ import {
 import { toast } from 'sonner'
 import Capture from './Capture'
 import OwnerSettings, { type OwnerSettingsProps } from './OwnerSettings'
+import SharedPipelineCard from './SharedPipelineCard'
 import { delays, transferWithRetry, type Progress } from '@/lib/quick-upload/transfer'
 import { Interrupted, OwnerUnavailable, ownerDestination, relaySync } from '@/lib/quick-upload/relay'
 import { authorize, directDestination, GoogleError, syncJob } from '@/lib/quick-upload/google'
@@ -582,6 +583,9 @@ export default function QuickUpload({ setupIssue, settings, owner }: Props) {
             </div>
           </section>
         )}
+
+        {/* Shared cross-device pipeline feed (Phone A, Phone B & Laptop) */}
+        <SharedPipelineCard refreshSignal={uploadedCount} />
 
         {/* Secondary Details tucked cleanly inside "More" */}
         {showMore && (

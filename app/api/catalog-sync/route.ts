@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { columns, draft } from '@/lib/catalog'
 import { catalogDraft, linkNewNames } from '@/lib/data/catalog-lookups'
 import { blobKey, chunk, filePattern, mediaUrl, receivePart } from '@/lib/catalog-media'
+import { recordPipelineEvent } from '@/lib/quick-upload/pipeline'
 
 export const maxDuration = 60
 export const runtime = 'nodejs'
@@ -67,6 +68,17 @@ export async function POST(req: NextRequest) {
       stage = 'brand-category-lookup'
       const { product, issues, additions } = await catalogDraft(db, row)
       const planned = Object.entries(additions).map(([field, name]) => 'New ' + field + ' · ' + name)
+      await recordPipelineEvent(
+        {
+          code: row[0],
+          stage: 'catalog_syncing',
+          title: product.title || null,
+          catalog_sync_status: 'SYNCING',
+          catalog_added_at: new Date().toISOString(),
+          last_error: null,
+        },
+        db,
+      )
       return reply({ price: product.price, issues: [...issues, ...planned], ready: true })
     }
     if (photos.length !== parsed.files.length || new Set(photos).size !== photos.length)
@@ -91,6 +103,19 @@ export async function POST(req: NextRequest) {
     const images = await db.from('product_images').insert(records).select('r2_key,sort_order')
     if (images.error || images.data?.length !== photos.length ||
       !images.data.every(p => records[p.sort_order]?.r2_key === p.r2_key)) throw Error('Check draft images')
+    await recordPipelineEvent(
+      {
+        code: row[0],
+        stage: 'draft',
+        title: parsed.product.title || null,
+        photo_count: photos.length,
+        catalog_sync_status: 'SYNCED',
+        product_id: id,
+        db_imported_at: new Date().toISOString(),
+        last_error: null,
+      },
+      db,
+    )
     return reply({ confirmed: true })
   } catch (error) {
     if (error instanceof z.ZodError || error instanceof SyntaxError)

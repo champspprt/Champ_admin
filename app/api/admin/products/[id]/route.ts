@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { isAdminAuthenticated } from '@/lib/auth'
 import { adminUpdateProduct, adminDeleteProduct } from '@/lib/data/admin-products'
+import { recordPipelineEvent } from '@/lib/quick-upload/pipeline'
 
 export const revalidate = 0
 
@@ -23,7 +24,17 @@ export async function PATCH(request: Request, { params }: RouteParams) {
     if (error) {
       return NextResponse.json({ error }, { status: 400 })
     }
-    
+
+    if (data?.slug?.startsWith('catalog-')) {
+      await recordPipelineEvent({
+        code: data.slug,
+        stage: data.status,
+        title: data.title || null,
+        product_id: data.id,
+        last_error: null,
+      })
+    }
+
     return NextResponse.json(data)
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Internal Server Error' }, { status: 500 })

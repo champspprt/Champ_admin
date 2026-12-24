@@ -88,6 +88,7 @@ function setup() {
     '@vercel/blob': blob, '@supabase/supabase-js':{createClient:()=>db},
     '@/lib/auth': {getAdminUser:async()=>state.admin, isAdminAuthenticated:async()=>state.admin},
     '@/lib/supabase/server':{createClient:async()=>db, createAdminClient:async()=>db},
+    '@/lib/quick-upload/pipeline':{recordPipelineEvent:async()=>{}},
   }
   mocks['./catalog-sparkle']=load('lib/catalog-sparkle.ts',mocks)
   mocks['@/lib/catalog-media']=load('lib/catalog-media.ts',mocks)

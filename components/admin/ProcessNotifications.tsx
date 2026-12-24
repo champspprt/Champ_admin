@@ -6,10 +6,15 @@ import { Bell, CheckCheck, RefreshCw, X } from 'lucide-react'
 
 type StageKey =
   | 'queued'
+  | 'uploading'
   | 'uploaded'
   | 'new'
+  | 'processing'
   | 'reviewed'
   | 'catalog'
+  | 'catalog_pending'
+  | 'catalog_ready'
+  | 'catalog_syncing'
   | 'draft'
   | 'available'
   | 'reserved'
@@ -23,19 +28,32 @@ interface NotificationItem {
   stage: StageKey
   label: string
   issue: string
+  sourceDevice?: string
   productId: string
   created: number
 }
 
 const STORAGE_KEY = 'acs_process_seen_stages_v1'
-const ACTIONABLE_STAGES = new Set<StageKey>(['reviewed', 'draft', 'issue', 'catalog'])
+const ACTIONABLE_STAGES = new Set<StageKey>([
+  'reviewed',
+  'catalog',
+  'catalog_pending',
+  'catalog_ready',
+  'draft',
+  'issue',
+])
 
 const STAGE_DOT: Record<StageKey, string> = {
   queued: 'bg-muted-foreground/60',
+  uploading: 'bg-sky-500 animate-pulse',
   uploaded: 'bg-sky-500',
   new: 'bg-amber-500',
+  processing: 'bg-amber-500 animate-pulse',
   reviewed: 'bg-[#cdf950]',
   catalog: 'bg-indigo-500',
+  catalog_pending: 'bg-indigo-400',
+  catalog_ready: 'bg-[#cdf950]',
+  catalog_syncing: 'bg-indigo-500 animate-pulse',
   draft: 'bg-violet-500',
   available: 'bg-emerald-500',
   reserved: 'bg-amber-500',
@@ -61,9 +79,24 @@ function writeSeen(map: Record<string, string>) {
   }
 }
 
+function persistSeenRemote(map: Record<string, string>) {
+  void fetch('/api/admin/notifications', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ seen: map }),
+  }).catch(() => {})
+}
+
 function getHref(item: NotificationItem): string {
   if (item.productId) return `/admin/products/${item.productId}/edit`
-  if (item.stage === 'catalog') return '/admin/catalog'
+  if (
+    item.stage === 'catalog' ||
+    item.stage === 'catalog_pending' ||
+    item.stage === 'catalog_ready' ||
+    item.stage === 'catalog_syncing'
+  ) {
+    return '/admin/catalog'
+  }
   return '/admin/tracking'
 }
 
@@ -83,10 +116,16 @@ export default function ProcessNotifications() {
       if (!res.ok) return
       const data = (await res.json()) as {
         items?: NotificationItem[]
+        seen?: Record<string, string> | null
         warnings?: string[]
       }
       setItems(data.items ?? [])
       setWarnings(data.warnings ?? [])
+      if (data.seen && typeof data.seen === 'object') {
+        const merged = { ...readSeen(), ...data.seen }
+        setSeen(merged)
+        writeSeen(merged)
+      }
       setLoadedOnce(true)
     } catch {
       // Silent fail — never disrupt admin workflows
@@ -150,12 +189,14 @@ export default function ProcessNotifications() {
     }
     setSeen(next)
     writeSeen(next)
+    persistSeenRemote(next)
   }
 
   const markOneRead = (item: NotificationItem) => {
     const next = { ...seen, [item.code]: item.stage }
     setSeen(next)
     writeSeen(next)
+    persistSeenRemote(next)
     setOpen(false)
   }
 
@@ -260,6 +301,7 @@ export default function ProcessNotifications() {
                       </div>
                       <p className="text-[12px] text-muted-foreground truncate">
                         {item.label}
+                        {item.sourceDevice ? ` · ${item.sourceDevice}` : ''}
                         {item.title ? ` · ${item.code}` : ''}
                       </p>
                       {item.issue && (

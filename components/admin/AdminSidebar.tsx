@@ -11,6 +11,7 @@ import {
   CloudUpload,
   HardDrive,
   Package,
+  Radar,
   Image as ImageIcon,
   ArrowUpRight,
   ChevronLeft,
@@ -30,6 +31,7 @@ const dailyLinks = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/admin/products', label: 'Products', icon: Package },
   { href: '/admin/quick-upload', label: 'Quick upload', icon: CloudUpload },
+  { href: '/admin/tracking', label: 'Pipeline', icon: Radar },
   { href: '/admin/waitlist', label: 'Waitlist', icon: Users },
 ]
 
@@ -327,6 +329,17 @@ function MobileNavigation({ pathname }: { pathname: string }) {
           />
           <div className="lg:hidden fixed left-3 right-3 bottom-[max(74px,calc(env(safe-area-inset-bottom)+68px))] z-[42] bg-card border border-border rounded-2xl p-2.5 shadow-lg acs-view-enter space-y-2">
             <div className="grid grid-cols-2 gap-1.5">
+              <Link
+                href="/admin/tracking"
+                prefetch
+                onClick={() => setMoreOpen(false)}
+                className={`col-span-2 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-[12px] font-medium transition-colors border border-border ${
+                  isRouteActive(pathname, '/admin/tracking') ? 'bg-secondary text-foreground' : 'text-foreground hover:bg-secondary/60'
+                }`}
+              >
+                <Radar className="w-4 h-4" />
+                <span>Pipeline tracking</span>
+              </Link>
               {toolLinks.map(({ href, label, icon: Icon }) => {
                 const active = isRouteActive(pathname, href)
                 return (

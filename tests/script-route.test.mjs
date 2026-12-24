@@ -31,6 +31,7 @@ function setup(t) {
     '@/lib/quick-upload/session': session,
     '@/lib/quick-upload/relay': relay,
     '@/lib/quick-upload/script': script,
+    '@/lib/quick-upload/pipeline': {detectDeviceLabel: () => 'Test', recordPipelineEvent: async () => {}},
   }
   const exports = {}
   const request = async (url, options) => {

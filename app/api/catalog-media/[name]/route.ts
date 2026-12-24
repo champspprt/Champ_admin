@@ -16,14 +16,16 @@ export async function GET(_: Request, { params }: { params: Promise<{ name: stri
   const { name } = await params
   if (!filePattern.test(name)) return missing()
   try {
-    // The editor also needs to preview a newly uploaded, not-yet-attached image.
-    const admin = !!(await getAdminUser())
-    if (!admin) {
-      const db = await createClient()
-      const { data, error } = await db.from('product_images').select('products!inner(status)')
-        .eq('r2_key', blobKey(name)).in('products.status', ['available', 'reserved', 'sold']).limit(1).maybeSingle()
-      const product = Array.isArray(data?.products) ? data.products[0] : data?.products
-      if (error || !canView(admin, product?.status)) return missing()
+    // Fast path for public storefront photos: skip the Supabase auth roundtrip
+    // when the image is already attached to a viewable product.
+    const db = await createClient()
+    const { data, error } = await db.from('product_images').select('products!inner(status)')
+      .eq('r2_key', blobKey(name)).in('products.status', ['available', 'reserved', 'sold']).limit(1).maybeSingle()
+    const product = Array.isArray(data?.products) ? data.products[0] : data?.products
+    if (error || !canView(false, product?.status)) {
+      // The editor also needs to preview newly uploaded, draft, or archived images.
+      const admin = !!(await getAdminUser())
+      if (!admin) return missing()
     }
     const file = await get('catalog/' + name, { access: 'private' })
     if (!file?.stream) return missing()
